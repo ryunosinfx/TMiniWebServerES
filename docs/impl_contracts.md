@@ -307,6 +307,7 @@ new RoomApp() .boot() // window.onload から呼ぶ
 // _onScanJoin(pack)(テストフック __IRAPP._onScanJoin): nm/pw+pendingNb+pendingClaim+記憶 uid 自動記入
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
+// landing.html（ルート・静的公開用）: 「バックアップのとり方とレストアのしかた」節 = 備え 3 種 card + シチュエーション 4 種の行動手順 table.st（home ガイド txt.help と対応）。footer/仕様表の版表記 v2.36。
 // v2.36 §64（追補）: home() 末尾に details.ir-help（summary=t(lbl.help), 本文=t(txt.help) を innerHTML）。ロケール ja/en に lbl.help/txt.help 追加（備え 3 種=鍵ファイル・URL/パスワード記録・保持端末/一括DL、レストア 4 situ=スマホ交換・サーバー機材交換・故障読出可・故障読出不可＋最後の保持者消失で画像復旧不可の明記）。テスト helpBackup（waitForSelector 付き）。正は分割ファイル（wwwroot/one/ は §63 の生成物、要再生成）。
 // v2.36 §63: share() の newEntry=false で重複（同一部屋再投稿）判定 → Toast(msg.dup) + .ir-thumb.ir-dup を 3.2 秒付与（@keyframes ir-dupblink saturate 1↔2.6 .55s×6）。i18n msg.dup。ビルドは tools/imgroom_bundle_lib.mjs（rollup inlineDynamicImports + terser minify, 依存は tools/deps/ 隔離, npm --cache ./.npm-cache）→ tools/imgroom_one.mjs が wwwroot/one/imgroom.one.js + img_room_one.html、tools/imgroom_allinone.mjs が wwwroot/one/img_room_allinone.html（CSS/JS インライン）を生成。正は分割ファイル、one/ は派生物。project.json に imgone/imgallinone/imgbuild。
 // v2.35 §62: join フォーム各入力の直前に span.ir-flbl（小さな左上ラベル・i18n 既存文言）。ir-keylbl flex-basis:100%（ラベル独行・鍵 2 ボタン同一行保証）+ lbl.key.delegate=「部屋作成者の移譲」。ログイン行=ir-row ir-loginrow、.ir-loginrow .ir-btn:not(.ir-bigbtn){align-self:stretch}（QR=ログイン同一高さ）。lbl.mode=データ取得モード、msg.session.mirror=…既に一度参加…。テスト: fldLbls/qrBtnH 追加、keyRowLine アンカー「部屋作成者の移譲」へ。
