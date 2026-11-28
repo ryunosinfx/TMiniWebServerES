@@ -50,6 +50,9 @@ table.st td { min-width:0; }
 th.w30 { width:30%; }
 footer { margin-top:56px; text-align:center; color:var(--mut); font-size:.88em; border-top:1px solid var(--line); padding-top:18px; }
 footer a { color:var(--acc); }
+.tally { display:inline-block; min-width:1.9em; text-align:center; background:var(--acc); color:#fff; border-radius:6px; padding:1px 7px; margin-right:8px; font-size:.72em; font-weight:700; vertical-align:2px; letter-spacing:.04em; }
+.supnote { margin:18px auto 0; text-align:center; color:var(--mut); font-size:.95em; }
+.supnote b { color:var(--fg); }
 </style>
 </head>
 <body>
@@ -60,11 +63,12 @@ footer a { color:var(--acc); }
 	<span class="badge">サーバー1つ・設定QR1枚・はじめまで約5分</span>
 </header>
 <div class="wrap">
-	<h2>はじめ方は 3 ステップ</h2>
+	<p class="supnote">📞 サポートのお問い合わせ時は、見出し・手順の先頭にある<b>丁符</b>（例「G5」「B2」。3 文字以内）をお読みください。参照箇所が一意に決まります。</p>
+	<h2><span class="tally">A</span>はじめ方は 3 ステップ</h2>
 	<div class="steps">
-		<div class="step"><b class="num">1</b><h3>アプリを開く</h3><p>GitHub Pages 上の <code>img_room.html</code> をブラウザで開くだけ。インストールもアカウントも不要です。</p></div>
-		<div class="step"><b class="num">2</b><h3>自宅 LAN にサーバーを起動</h3><p><b>Raspberry Pi Pico W</b> でも <b>Node.js</b> でもOK。WebSocket 中継（デフォルトポート 8080）を立ち上げるだけ。写真はどこにも上がりません。</p></div>
-		<div class="step"><b class="num">3</b><h3>接続を教える</h3><p>アプリの「接続設定」でサーバーアドレスを指定（QR・リンクでも伝搬）。同じ LAN の人は誰でも部屋を作って参加できます。</p></div>
+		<div class="step"><b class="num">1</b><h3><span class="tally">A1</span>アプリを開く</h3><p>GitHub Pages 上の <code>img_room.html</code> をブラウザで開くだけ。インストールもアカウントも不要です。</p></div>
+		<div class="step"><b class="num">2</b><h3><span class="tally">A2</span>自宅 LAN にサーバーを起動</h3><p><b>Raspberry Pi Pico W</b> でも <b>Node.js</b> でもOK。WebSocket 中継（デフォルトポート 8080）を立ち上げるだけ。写真はどこにも上がりません。</p></div>
+		<div class="step"><b class="num">3</b><h3><span class="tally">A3</span>接続を教える</h3><p>アプリの「接続設定」でサーバーアドレスを指定（QR・リンクでも伝搬）。同じ LAN の人は誰でも部屋を作って参加できます。</p></div>
 	</div>
 	<div class="cta">
 		<a class="main" href="./wwwroot/img_room.html">アプリを開く</a>
@@ -72,17 +76,17 @@ footer a { color:var(--acc); }
 		<a class="sub" href="./docs/img_room_spec.md">仕様書</a>
 	</div>
 
-	<h2>何ができる？</h2>
+	<h2><span class="tally">B</span>何ができる？</h2>
 	<div class="grid">
-		<div class="card"><h4>🔒 クラウドゼロ</h4><p>写真の保存先は参加者端末の内蔵ストレージ（OPFS/IndexedDB）だけ。LAN の中継サーバーはステートレスで、橋渡しした通信はすべて家庭内ネットワークの中で完結します（外部クラウドには一切上がりません）。</p></div>
-		<div class="card"><h4>🖼️ サムネイルグリッド + カレンダー</h4><p>部屋に入ると日付別の写真棚。日/週/月の切り替え、タグ絞り込み、10 万枚規模向けの縮小索引（ハッシュ重複は 1 ファイル）。</p></div>
-		<div class="card"><h4>📴 オフラインでも見られる</h4><p>既視の写真はキャッシュ済み。通信が切れても閲覧でき、再接続で自動同期。「（Websocketサーバーに接続不能）」の表示で原因も明確。</p></div>
-		<div class="card"><h4>🔑 部屋パスワード + チャレンジ認証</h4><p>平文パスワードはLANの中継を見ない限り流通しません。QR スキャンで即ログイン、作成者端末は電子署名で自己証明できます。</p></div>
-		<div class="card"><h4>📦 一括 ZIP ダウンロード</h4><p>部屋全体を分割 ZIP でダウンロード。ブラウザ拡張 <b>imgroomCompanion</b> を使えば毎日定時に自動取得・ハッシュ重複排除・7 世代バックアップまで無停止で回せます。</p></div>
-		<div class="card"><h4>📱 スマホでも</h4><p>レスポンシUI・一時退避（12h 経過で自動スキャン・退避）つき。LAN 内 http でもカメラ以外の主要機能は動作します。</p></div>
+		<div class="card"><h4><span class="tally">B1</span>🔒 クラウドゼロ</h4><p>写真の保存先は参加者端末の内蔵ストレージ（OPFS/IndexedDB）だけ。LAN の中継サーバーはステートレスで、橋渡しした通信はすべて家庭内ネットワークの中で完結します（外部クラウドには一切上がりません）。</p></div>
+		<div class="card"><h4><span class="tally">B2</span>🖼️ サムネイルグリッド + カレンダー</h4><p>部屋に入ると日付別の写真棚。日/週/月の切り替え、タグ絞り込み、10 万枚規模向けの縮小索引（ハッシュ重複は 1 ファイル）。</p></div>
+		<div class="card"><h4><span class="tally">B3</span>📴 オフラインでも見られる</h4><p>既視の写真はキャッシュ済み。通信が切れても閲覧でき、再接続で自動同期。「（Websocketサーバーに接続不能）」の表示で原因も明確。</p></div>
+		<div class="card"><h4><span class="tally">B4</span>🔑 部屋パスワード + チャレンジ認証</h4><p>平文パスワードはLANの中継を見ない限り流通しません。QR スキャンで即ログイン、作成者端末は電子署名で自己証明できます。</p></div>
+		<div class="card"><h4><span class="tally">B5</span>📦 一括 ZIP ダウンロード</h4><p>部屋全体を分割 ZIP でダウンロード。ブラウザ拡張 <b>imgroomCompanion</b> を使えば毎日定時に自動取得・ハッシュ重複排除・7 世代バックアップまで無停止で回せます。</p></div>
+		<div class="card"><h4><span class="tally">B6</span>📱 スマホでも</h4><p>レスポンシUI・一時退避（12h 経過で自動スキャン・退避）つき。LAN 内 http でもカメラ以外の主要機能は動作します。</p></div>
 	</div>
 
-	<h2>システム構成</h2>
+	<h2><span class="tally">C</span>システム構成</h2>
 	<figure class="diagram">
 		<pre>
 ┌─────────────────┐        https（静的ファイルのみ）        ┌──────────────────┐
@@ -99,13 +103,13 @@ footer a { color:var(--acc); }
 		<figcaption>アプリは GitHub Pages が配信。LAN サーバーの役割は WebSocket 中継（＋お好みで静的配信）のみです。</figcaption>
 	</figure>
 
-	<h2>最短コマンド（Node.js の例）</h2>
+	<h2><span class="tally">D</span>最短コマンド（Node.js の例）</h2>
 	<pre class="cmd">git clone https://github.com/&lt;あなたのユーザー名&gt;/TMiniWebServerES.git
 cd TMiniWebServerES
 npm run server        # 0.0.0.0:8080 で静的配信 + WebSocket 中継が起動</pre>
 	<p class="note">GitHub Pages のアプリ（https）から接続するには、LAN 側に <code>wss://</code>（TLS）の終端を 1 行追加します。詳細と Raspberry Pi Pico W 版の手順は <a href="./Setup.md">Setup.md</a> にまとめています。</p>
 
-	<h2>仕様とテスト</h2>
+	<h2><span class="tally">E</span>仕様とテスト</h2>
 	<table>
 		<tr><th>仕様書</th><td><code>docs/img_room_spec.md</code>（v2.36・追加仕様履歴込み）</td></tr>
 		<tr><th>実装契約</th><td><code>docs/impl_contracts.md</code>（モジュール別の振る舞い）</td></tr>
@@ -113,7 +117,7 @@ npm run server        # 0.0.0.0:8080 で静的配信 + WebSocket 中継が起動
 		<tr><th>ライセンス</th><td>MIT</td></tr>
 	</table>
 
-	<h2>保存エリアと消し方（OPFS / IndexedDB / localStorage …）</h2>
+	<h2><span class="tally">F</span>保存エリアと消し方（OPFS / IndexedDB / localStorage …）</h2>
 	<p>ImageRoom はブラウザに内蔵の保存エリアだけを使い、<b>Cookie と Service Worker は使いません</b>。保存されるデータと、確実な消し方をまとめます。</p>
 	<table class="st">
 		<tr><th class="w30">保存エリア</th><th>何を保存</th><th class="w30">個別の消し方</th></tr>
@@ -123,7 +127,7 @@ npm run server        # 0.0.0.0:8080 で静的配信 + WebSocket 中継が起動
 		<tr><td><b>sessionStorage</b></td><td>一時退避の復鍵（タブ専用。タブを閉じれば消滅）</td><td><b>タブを閉じるだけで消える</b></td></tr>
 		<tr><td>メモリのみ</td><td>サムネイル・画像復号の一時バイト</td><td>ページを閉じれば自動消滅</td></tr>
 	</table>
-	<details class="st" open><summary>確実な全消去（この端末から ImageRoom のデータを消す）</summary>
+	<details class="st" open><summary><span class="tally">F1</span>確実な全消去（この端末から ImageRoom のデータを消す）</summary>
 	<ol>
 		<li><b>ブラウザ設定から</b>: サイトデータ削除（Chrome: 鍵/情報アイコン（URL 欄の左）→ サイトの設定 → このサイトデータの表示と削除 → 「削除」）。OPFS・IndexedDB・localStorage がまとめて消えます。</li>
 		<li><b>DevTools から（正確）</b>: F12 → <b>Application</b> → 左ツリーの <b>Storage</b>（このドメイン）→ <b>「ストレージを消去」</b>（Clear site data）。各エリアの内訳は Storage Manager / IndexedDB / <b>「Origin Private File System」ノード</b> で確認・個別削除できます。</li>
@@ -132,24 +136,24 @@ npm run server        # 0.0.0.0:8080 で静的配信 + WebSocket 中継が起動
 	<p>※ GitHub Pages 版は <code>&lt;user&gt;.github.io</code>、LAN 直結版はサーバーの IP/ポートのオリジンが保存単位（異なるオリジンのデータは干渉しません）。秘密鍵ファイルはログイン画面右下「秘密鍵の移動（ダウンロード）」で退避してから消すと、後で別の端末へ引き継げます。</p>
 	</details>
 
-	<h2>バックアップのとり方とレストアのしかた</h2>
+	<h2><span class="tally">G</span>バックアップのとり方とレストアのしかた</h2>
 	<p>ImageRoom の写真は<b>参加している各端末（ブラウザ）に分散して</b>保存されます。中央サーバーに 1 部あるのはリレー（中継）だけで、画像の置き場所ではありません。つまり「画像を持っている端末」の数だけ備えが増えます。平時に次の 3 つを準備しておきましょう。</p>
 	<div class="grid">
-		<div class="card"><h4>① 秘密鍵ファイル（作成者）</h4><p>部屋画面の「⚙️ 部屋設定」→「秘密鍵をダウンロード（作成者のみ）」。出てくる <code>imgroom-key-….json</code> は<b>作成者権限の証</b>です。部屋パスワードとセットで、この端末の外（PC・USB など）に保管してください。</p></div>
-		<div class="card"><h4>② 部屋名・パスワード・接続先</h4><p>部屋名（＝共有 URL）とパスワードを文字で控えます。接続先 WebSocket アドレスは部屋画面の「⚙️」で確認可能。作成者（とサーバーモード参加者）は部屋画面の「QR」タブ→「PNG 保存」で URL/パスワードの QR も残せます。</p></div>
-		<div class="card"><h4>③ 画像本体（＝保持端末）</h4><p>ログイン時のモードで「<b>サーバー</b>」を選ぶと、その端末は新着画像を自動 DL し続ける常時バックアップになります（部屋のサーバーモード許可が必須）。「通常（取得保持）」「同期」での参加も有効です。端末の外へ書き出すなら部屋画面上部の「一括 DL」。</p></div>
+		<div class="card"><h4><span class="tally">G1</span>① 秘密鍵ファイル（作成者）</h4><p>部屋画面の「⚙️ 部屋設定」→「秘密鍵をダウンロード（作成者のみ）」。出てくる <code>imgroom-key-….json</code> は<b>作成者権限の証</b>です。部屋パスワードとセットで、この端末の外（PC・USB など）に保管してください。</p></div>
+		<div class="card"><h4><span class="tally">G2</span>② 部屋名・パスワード・接続先</h4><p>部屋名（＝共有 URL）とパスワードを文字で控えます。接続先 WebSocket アドレスは部屋画面の「⚙️」で確認可能。作成者（とサーバーモード参加者）は部屋画面の「QR」タブ→「PNG 保存」で URL/パスワードの QR も残せます。</p></div>
+		<div class="card"><h4><span class="tally">G3</span>③ 画像本体（＝保持端末）</h4><p>ログイン時のモードで「<b>サーバー</b>」を選ぶと、その端末は新着画像を自動 DL し続ける常時バックアップになります（部屋のサーバーモード許可が必須）。「通常（取得保持）」「同期」での参加も有効です。端末の外へ書き出すなら部屋画面上部の「一括 DL」。</p></div>
 	</div>
 	<p style="margin-top:22px">各シチュエーションで、ユーザーが取るべき行動は次のとおりです。</p>
 	<table class="st">
 		<tr><th class="w30">シチュエーション</th><th>どう行動するか（順番に）</th></tr>
-		<tr><td><b>スマホを交換した</b></td><td>
+		<tr><td><span class="tally">G4</span><b>スマホを交換した</b></td><td>
 			<ol>
 				<li>新しいスマホで同じブラウザを使い、同じ ImageRoom URL を開く</li>
 				<li>部屋名・ログイン名・パスワードでログイン（控えていた QR なら「QR スキャン」でも OK）</li>
 				<li>モードは「同期」か「サーバー」で参加 → 他の保持端末から画像が自動で届く</li>
 				<li>作成者だった端末なら、ログイン画面の「部屋作成者の移譲」→「鍵ファイルを選ぶ」でバックアップした鍵を選び、この端末に作成者権限を引き継ぐ</li>
 			</ol></td></tr>
-		<tr><td><b>サーバーモードの機材を交換した</b></td><td>
+		<tr><td><span class="tally">G5</span><b>サーバーモードの機材を交換した</b></td><td>
 			<ol>
 				<li>新機材で ImageRoom を開き、「⚙️」の WebSocket アドレスを旧機材と同じ値へ設定</li>
 				<li>モード「サーバー」でログイン（部屋のサーバーモード許可は作成者の「⚙️ 部屋設定」で ON）</li>
@@ -157,14 +161,14 @@ npm run server        # 0.0.0.0:8080 で静的配信 + WebSocket 中継が起動
 				<li>部屋画面の参加者一覧で、新機材の所持枚数が追いついたことを確認してから旧機材をログアウト</li>
 				<li>旧機材を手放す場合は、アプリ内削除またはブラウザのサイトデータ削除で情報を消す</li>
 			</ol></td></tr>
-		<tr><td><b>機材が故障した（データ読み出し可能）</b></td><td>
+		<tr><td><span class="tally">G6</span><b>機材が故障した（データ読み出し可能）</b></td><td>
 			<ol>
 				<li>旧機材で ImageRoom を開いてログインし、部屋画面上部の「一括 DL」で画像をこの端末の外へ保存</li>
 				<li>作成者なら「⚙️ 部屋設定」→「秘密鍵をダウンロード」も必ず一緒に</li>
 				<li>新機材で「スマホを交換した」ときの手順どおりログイン→必要なら鍵ファイルで権限継承</li>
 				<li>上級者向け: 同じブラウザ・同じ URL（オリジン）なら、ブラウザプロファイルの File System ディレクトリ（OPFS データ）ごとコピーしてそのまま引き継ぐこともできます</li>
 			</ol></td></tr>
-		<tr><td><b>機材が故障した（データ読み出し不可）</b></td><td>
+		<tr><td><span class="tally">G7</span><b>機材が故障した（データ読み出し不可）</b></td><td>
 			<ol>
 				<li>他の参加端末が 1 台でも残っていれば、そこが「backup」です。手元の端末から部屋名+パスワードで参加する</li>
 				<li>モード「同期」「サーバー」で参加すれば、画像は保持者から自動的に再配布されます</li>
