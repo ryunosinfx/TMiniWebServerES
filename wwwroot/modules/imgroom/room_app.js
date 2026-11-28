@@ -688,6 +688,11 @@ export class RoomApp {
 		const bw = Vw.btn(row, { class: 'ir-btn' }); // v2.4 §28: WebSocket URL 設定（QR 表示/変更/読み取り）
 		Vw.sT(bw, '⚙️ ' + t('btn.ws'));
 		Vw.click(bw, () => this.wsForm());
+		{ // v2.37 §64: ランディングにバックアップのとり方／レストアのしかた（交換・故障シチュエーション別）
+			const dt = Vw.add(this.main, 'details', { class: 'ir-help' });
+			Vw.add(dt, 'summary').textContent = t('lbl.help');
+			Vw.add(dt, 'div', { class: 'ir-helpbody' }).innerHTML = t('txt.help');
+		}
 	}
 	async homeLogin(nameB64U) { // §5.1 hash/QR 経由: 部屋ログイン画面
 		const list = await this.roomList();

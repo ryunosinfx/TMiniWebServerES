@@ -33,6 +33,14 @@ process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filte
 { // v2.24 §51: リスト表示モード / 要素チェックボックス設定 / タグバッジ
 	const L1 = await mk('L51');
 	await L1.goto(BASE + '/img_room.html');
+	await L1.waitForSelector('details.ir-help', { timeout: 12000 }).catch(() => {}); // home() の非同期完了待ち
+	ck('helpBackup', await L1.evaluate(() => { // v2.37 §64: ランディングにバックアップ/レストア案内
+		const d = document.querySelector('details.ir-help');
+		if (!d) return false;
+		const sm = (d.querySelector('summary') || {}).textContent || '';
+		const bd = (d.querySelector('.ir-helpbody') || {}).textContent || '';
+		return sm.includes('バックアップ') && bd.includes('レストア') && bd.includes('故障') && bd.includes('サーバーモード') && bd.includes('スマホ');
+	}));
 	await L1.click('button:has-text("部屋作成")');
 	await L1.fill('input[name="ir-cn"]', 'LS' + Date.now().toString(36).slice(-4));
 	await L1.fill('input[name="ir-cuid"]', 'LSU');

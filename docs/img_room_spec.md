@@ -1752,3 +1752,17 @@ D) QR PNG 復号: アプリ QRTool で生成した `TMIWR1:` QR を canvas→jsQ
   - `project.json` に `imgone/imgallinone/imgbuild` を記載（ルート `package.json` scripts にも同名）。
 - 検査（img-spec）: `dupToast`/`dupBlink`（`ir-thumb.ir-dup` ≥1・`animation-name: ir-dupblink`）/`dupBlinkEnd`（3.5 秒後に消滅）。単一版の起動確認はスモーク（pageerror ゼロ・部屋作成成功・dup 表示）で担保。
 - 教訓: `input[type=file]` はログイン画面だと常時出現すると「部屋が開いた」判定と衝突するが、ルーム画面では単一。単一 HTML 版では `input[name="ir-cn"]` の ir-cpw が自動生成パスワードで埋まっているので `fill` で上書きする。
+
+
+## §64（v2.36 追補）: ランディングにバックアップ／レストア案内
+
+### 要求
+- ランディングページにバックアップのとり方とレストアのしかたを書く。考慮するシチュエーション: スマホ交換 / サーバーモード機材の交換 / 機材故障（データ読み出し不可・読み出し可能）。
+
+### 実装
+- `home()` 末尾に `<details class="ir-help">`（summary=「バックアップと復旧（よくあるお問い合わせ）」、本文=`t('txt.help')` を innerHTML — ロケールパック内静的文言のみ）。
+- 案内の中身（ja/en 両パックに `lbl.help`/`txt.help`）:
+  - **備え 3 種**: ①秘密鍵ファイル（⚙️ 部屋設定→秘密鍵をダウンロード・作成者のみ）②部屋 URL/パスワードの記録（作成者・サーバーモードは QR タブ→PNG 保存）③画像本体＝保持端末（サーバーモード常時稼働＝自動 DL、または一括 DL で外部書き出し）。
+  - **レストア 4 シチュエーション**: スマホ交換（同じ URL+部屋名/パスワード→同期/サーバーモードで自動受信、作成者は「部屋作成者の移譲」→鍵ファイルで権限継承）/ サーバーモード機材交換（新機材でサーバーログイン→自動同期→枚数追いつき確認後に旧機材ログアウト）/ 故障・読出可（一括 DL+秘密鍵 DL、上級: 同一ブラウザ・同一オリジンのプロファイル File System(OPFS) ごと移行）/ 故障・読出不可（他の保持者から部屋・画像を復旧、**最後の保持者を失えば画像は復旧不可**——鍵は権限の証明であって本体復旧ではない旨を明記）。
+- 検査: img-spec `helpBackup`（details.ir-help の summary/本文キーワード＋`waitForSelector` で home() 非同期完了待ち）。
+- 教訓: `home()` は OPFS 読み込みで遅延完了する。landing 直後の evaluate 検査は `waitForSelector` を先行させる。

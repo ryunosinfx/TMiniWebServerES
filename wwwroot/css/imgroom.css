@@ -147,6 +147,18 @@ body {
 	gap: 10px;
 	max-width: 560px;
 }
+.ir-help {
+	margin-top: 16px;
+	border: 1px solid var(--ir-line, #3a4356);
+	border-radius: 8px;
+	padding: 6px 12px;
+	font-size: .86em;
+}
+.ir-help summary { font-weight: 600; cursor: pointer; }
+.ir-helpbody h4 { margin: 10px 0 4px; }
+.ir-helpbody ol, .ir-helpbody ul { margin: 0 0 6px; padding-left: 1.3em; }
+.ir-helpbody li { margin: 4px 0; }
+.ir-helpbody code { font-size: .92em; }
 .ir-flbl {
 	/* v2.35 §62: ログインフォーム入力欄左上の小さなラベル */
 	font-size: .74em;
