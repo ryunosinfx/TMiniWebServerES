@@ -15,6 +15,7 @@ Raspberry Pi **Pico W** でも、普通の **Node.js**（PC / NAS / Raspberry Pi
 
 > 仕様の全体像: [docs/img_room_spec.md](docs/img_room_spec.md)（v2.30）
 > 新規利用者の紹介ページ: [landing.html](landing.html)
+> Pico 2 W のセットアップ案内（紹介調）: [landing-pico2.html](landing-pico2.html) — 詳細手順は本書 B 節が正
 
 ---
 

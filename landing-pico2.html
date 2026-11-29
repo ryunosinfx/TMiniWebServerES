@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ImageRoom — Raspberry Pi Pico 2 W セットアップ</title>
+<meta name="description" content="Raspberry Pi Pico 2 W + Kaluma で ImageRoom の LAN 中継サーバーと静的配信を基板 1 枚で立ち上げる手順。BOOTSEL フラッシュから Wi-Fi 設定、アクセスまで。">
+<style>
+:root { --bg:#0e1320; --fg:#eef2f9; --mut:#9fb0c8; --card:#171f31; --line:#26324b; --acc:#4a9eff; --acc2:#6fb4ff; --ok:#39c46f; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif; line-height:1.65; }
+.wrap { max-width:980px; margin:0 auto; padding:0 20px 64px; }
+header.hero { padding:72px 20px 48px; text-align:center; background:radial-gradient(1000px 420px at 50% -80px, #1d2c4d 0%, var(--bg) 70%); }
+.hero .logo { font-size:2.6em; font-weight:800; letter-spacing:.02em; }
+.hero .logo em { font-style:normal; color:var(--acc); }
+.hero p.sub { color:var(--mut); max-width:720px; margin:14px auto 0; font-size:1.05em; }
+.badge { display:inline-block; margin-top:18px; padding:4px 14px; border:1px solid var(--line); border-radius:999px; color:var(--ok); font-size:.9em; }
+.steps { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); margin:34px 0 8px; }
+.step { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; }
+.step b.num { display:inline-block; width:26px; height:26px; line-height:26px; text-align:center; border-radius:50%; background:var(--acc); color:#fff; margin-right:8px; }
+.step h3 { margin:6px 0 6px; font-size:1.06em; }
+.step p { margin:0; color:var(--mut); font-size:.94em; }
+.cta { text-align:center; margin:30px 0 10px; }
+.cta a { display:inline-block; margin:6px 8px; padding:13px 28px; border-radius:10px; text-decoration:none; font-weight:700; font-size:1.05em; }
+.cta a.main { background:var(--acc); color:#fff; }
+.cta a.main:hover { background:var(--acc2); }
+.cta a.sub { border:1px solid var(--line); color:var(--fg); }
+h2 { margin:52px 0 12px; font-size:1.45em; border-bottom:1px solid var(--line); padding-bottom:8px; }
+.grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
+.card h4 { margin:0 0 6px; font-size:1.02em; }
+.card p { margin:0; color:var(--mut); font-size:.92em; }
+figure.diagram { margin:20px 0 0; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; overflow-x:auto; }
+figure.diagram pre { margin:0; color:var(--fg); font-size:.86em; line-height:1.5; }
+figure.diagram figcaption { color:var(--mut); font-size:.86em; margin-top:8px; }
+pre.cmd { background:#0a0f1a; border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow-x:auto; font-size:.88em; }
+table { border-collapse:collapse; width:100%; margin-top:12px; font-size:.92em; }
+th,td { border:1px solid var(--line); padding:8px 10px; text-align:left; }
+th { background:var(--card); }
+.note { color:var(--mut); font-size:.9em; margin-top:10px; }
+details.st { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin:14px 0 0; }
+details.st > summary { cursor:pointer; font-weight:700; }
+details.st p { color:var(--mut); font-size:.93em; }
+table.st td code { background:#0a0f1a; border:1px solid var(--line); border-radius:4px; padding:1px 5px; font-size:.9em; }
+table.st td code { overflow-wrap:anywhere; word-break:break-word; }
+table.st { table-layout:auto; }
+table.st td { min-width:0; }
+@media (max-width:640px) { table.st, table.st thead, table.st tbody, table.st tr, table.st td, table.st th { display:block; width:auto; max-width:100%; } table.st tr { margin-bottom:10px; border:1px solid var(--line); border-radius:8px; padding:6px; } table.st td { border:0; border-bottom:1px dashed var(--line); } table.st td:last-child { border-bottom:0; } table.st th.w30 { width:auto; } }
+th.w30 { width:30%; }
+footer { margin-top:56px; text-align:center; color:var(--mut); font-size:.88em; border-top:1px solid var(--line); padding-top:18px; }
+footer a { color:var(--acc); }
+.tally { display:inline-block; min-width:1.9em; text-align:center; background:var(--acc); color:#fff; border-radius:6px; padding:1px 7px; margin-right:8px; font-size:.72em; font-weight:700; vertical-align:2px; letter-spacing:.04em; }
+.supnote { margin:18px auto 0; text-align:center; color:var(--mut); font-size:.95em; }
+.supnote b { color:var(--fg); }
+</style>
+</head>
+<body>
+<header class="hero">
+	<div class="logo">🍇 <em>Pico</em> 2 W セットアップ</div>
+	<div class="sub">基板 <b>1 枚</b>で、ImageRoom の「静的配信中継サーバー」が自宅 LAN に立ちます。<b>Kaluma 1.2.1</b> をフラッシュして、このリポジトリを転送するだけ — 約 15 分。</div>
+	<span class="badge">Pico 2 W ・ USB-C ・ 2.4GHz Wi-Fi ・ http のみ（LAN 内）</span>
+</header>
+<div class="wrap">
+	<p class="supnote">📞 サポートのお問い合わせ時は、見出し・手順の先頭にある<b>丁符</b>（例「F2」「C1」。3 文字以内）をお読みください。参照箇所が一意に決まります。</p>
+
+	<h2><span class="tally">A</span>はじめに — 全体のかたち</h2>
+	<div class="steps">
+		<div class="step"><b class="num">1</b><h3><span class="tally">A1</span>Kaluma をフラッシュ</h3><p>Pico 2 W に公式の <code>.uf2</code> ファームウェアを BOOTSEL で書き込む（C 節）。</p></div>
+		<div class="step"><b class="num">2</b><h3><span class="tally">A2</span>Wi-Fi とフォルダ準備</h3><p>kaluma shell で SSID/パスワードを登録し、<code>wwwroot</code> フォルダを作る（E 節）。</p></div>
+		<div class="step"><b class="num">3</b><h3><span class="tally">A3</span>サーバーを書いて起動</h3><p>PC でビルドし、基板へ転送。IP を確認してブラウザで開く（D・F・G 節）。</p></div>
+	</div>
+	<p>Pico 版は <b>http（LAN 内）のみ</b>の構成です。アプリ URL も Pico 自身の配信（<code>http://&lt;pico-ip&gt;:8080/img_room.html</code>）を使うので、<b>接続設定は不要</b>（同一 origin）。GitHub Pages（https）からつなぐ使い方をする場合は、PC・NAS 等の Node.js 版（<a href="./landing.html">landing.html</a> / Setup.md A 節）を選んでください。</p>
+
+	<h2><span class="tally">B</span>用意するもの</h2>
+	<table class="st">
+		<tr><th class="w30">item</th><th>要点</th></tr>
+		<tr><td><b>Raspberry Pi Pico 2 W 基板</b></td><td>RP2350 + 2.4GHz Wi-Fi。Pico W（RP2040）でも手順は同じ（uf2 は Pico W 用を選ぶ）</td></tr>
+		<tr><td><b>USB ケーブル（USB-C）</b></td><td>フラッシュ・給電用。電源は PC の USB でも USB 電源（5V 2 個程度）でも OK</td></tr>
+		<tr><td><b>書き込み用 PC</b></td><td>Node.js 18 以上 + Ubuntu 等の Debian 系推奨（<code>build-essential</code> が入る環境。他 OS は読み替え）</td></tr>
+		<tr><td><b>Wi-Fi（2.4GHz・WPA2）</b></td><td>SSID とパスワードを手元に用意。5GHz にはつながりません</td></tr>
+	</table>
+
+	<h2><span class="tally">C</span>Kaluma 1.2.1 のフラッシュ</h2>
+	<div class="grid">
+		<div class="card"><h4><span class="tally">C1</span>.uf2 をダウンロード</h4><p><a href="https://kalumajs.org/">Kaluma 公式サイト</a>から <b>Pico 2 W 用</b>のファームウェア <code>.uf2</code> をダウンロードします（Pico W には Pico W 用を）。</p></div>
+		<div class="card"><h4><span class="tally">C2</span>BOOTSEL で書き込み</h4><p>基板の <b>BOOTSEL ボタンを押したまま</b> USB で PC に接続 → ボタンを離すと <code>RPI-RP2</code> という USB ストレージが出るので、<code>.uf2</code> をドラッグ＆ドロップ。Ubuntu では管理者権限を求められることがあります。これで完了（書き換えも同じ手順）。</p></div>
+	</div>
+
+	<h2><span class="tally">D</span>ビルド環境の準備（PC 側・1 回だけ）</h2>
+	<pre class="cmd">git clone https://github.com/&lt;あなたのユーザー名&gt;/TMiniWebServerES.git
+cd TMiniWebServerES
+sudo apt install build-essential   # kaluma-cli の要求
+npm install                        # rollup と @kaluma/cli を導入（root の package.json）</pre>
+
+	<h2><span class="tally">E</span>Wi-Fi 設定と <code>wwwroot</code> フォルダ作成（基板側・初回のみ）</h2>
+	<pre class="cmd">sudo npx kaluma shell
+&gt; .mkdir wwwroot
+&gt; storage.setItem('WIFI_SSID', 'あなたのSSID');
+&gt; storage.setItem('WIFI_PASSWORD', 'あなたのパスワード');
+&gt; storage.setItem('WIFI_SECURITY', 'WPA2_WPA_PSK');</pre>
+	<p><code>Ctrl + z</code> で shell を抜けます。<b>注意:</b> つながるのは 2.4GHz の WPA2 まで。DHCP で IP を受け取る側の設定（固定 IP 指定）は現状サポートしていません。</p>
+
+	<h2><span class="tally">F</span>サーバーのビルドと基板への転送</h2>
+	<pre class="cmd">npm run build          # TMiniWebServerES/main.js → bundle.js（1 ファイル化）
+sudo npm run build_flash   # bundle.js を基板へフラッシュ
+sudo npm run wwwload       # wwwroot 配下（アプリ一式・約 680KB / 46 ファイル）を転送</pre>
+	<p>転送は USB 接続（kaluma-cli）で行います。初回で <code>wwwroot</code> が無い場合は E 節の <code>.mkdir wwwroot</code> を先に済ませておいてください。</p>
+
+	<h2><span class="tally">G</span>起動確認とアクセス</h2>
+	<div class="grid">
+		<div class="card"><h4><span class="tally">G1</span>IP を確認</h4><p><code>sudo npx kaluma shell</code> → <code>.load</code> の出力に <code>getConnection ip:192.168.x.y</code> と出れば Wi-Fi 接続成功。<code>Ctrl + z</code> で抜ける。</p></div>
+		<div class="card"><h4><span class="tally">G2</span>ブラウザで開く</h4><p>LAN 内の端末から <b><code>http://&lt;pico-ip&gt;:8080/img_room.html</code></b> を開き、部屋を作る／参加する。接続設定は不要（同じ origin を参照）。</p></div>
+		<div class="card"><h4><span class="tally">G3</span>仲間へ共有</h4><p>同じ URL を渡すだけで OK（IP はルーターの MAC 固定で変わらないようにしておくと安心）。部屋名とパスワード、必要なら秘密鍵の扱いについては <a href="./landing.html">landing.html の G 節</a>を参照。</p></div>
+	</div>
+
+	<h2><span class="tally">H</span>つまずきやすい点</h2>
+	<table class="st">
+		<tr><th class="w30">症状・注意</th><th>対処</th></tr>
+		<tr><td>Wi-Fi に接続しない</td><td>SSID/パスワードの再設定（E 節）。2.4GHz 専門の電波か確認。基板の近くに AP</td></tr>
+		<tr><td>IP が分からない</td><td><code>.load</code>（G1）。kaluma shell に入れなければ LAN 内 ping スイープで増えたノードを探す（Setup.md 参照）</td></tr>
+		<tr><td>IP が変わった</td><td>ルーターの MAC アドレス固定で払い出しを固定。変わったら新しい URL/QR を共有</td></tr>
+		<tr><td>https（Pages）からつながらない</td><td>Pico 版は <code>ws://</code>（http）のみで、https ページからはブラウザに遮断されます。<b>Pico が配信する <code>http://…/img_room.html</code></b> を使うか、wss 終端付きの Node.js 版へ</td></tr>
+		<tr><td>カメラで QR スキャンできない</td><td>カメラは https/localhost 限定。LAN の http では QR の PNG を「ファイル選択」で読み込む</td></tr>
+		<tr><td>枚数が増えると重い</td><td>Pico 版は RAM/スループットが小さいため数人・数百枚規模の軽量利用向け。〜10 万枚・複数部屋は Node.js 版（PC/NAS/Raspberry Pi）へ</td></tr>
+	</table>
+
+	<h2><span class="tally">I</span>バックアップとレストア</h2>
+	<p>Pico は「中継とアプリの受け渡し」だけを受け持ち、<b>写真は参加者各端末のブラウザ（OPFS）に分散保存</b>されます。基板が壊れても写真は消えませんが、端末 1 台でしか持っていない画像はその 1 台ごと失われます。備え（秘密鍵ファイル・部屋 URL/パスワード・サーバーモード端末・一括 DL）と、状況別のレストア手順は <a href="./landing.html"><b>landing.html の G 節（G1〜G7）</b></a>を見てください。</p>
+	<figure class="diagram"><pre>写真: 参加者端末 (OPFS) ⇄ 同期 (ws://) ⇄ Pico 2 W (中継のみ・保存しない)
+アプリ: Pico 自身が http://&lt;pico-ip&gt;:8080 で静的配信</pre><figcaption>データの置き場所 — 基板 1 枚が壊れても写真の原本は各端末に残ります</figcaption></figure>
+
+	<footer>ImageRoom · Pico 2 W / Kaluma 1.2.1 · 詳細手順: <a href="./Setup.md">Setup.md（B 節）</a> · 紹介: <a href="./landing.html">landing.html</a> · <a href="./docs/img_room_spec.md">Spec</a></footer>
+</div>
+</body>
+</html>

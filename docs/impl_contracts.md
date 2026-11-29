@@ -307,6 +307,7 @@ new RoomApp() .boot() // window.onload から呼ぶ
 // _onScanJoin(pack)(テストフック __IRAPP._onScanJoin): nm/pw+pendingNb+pendingClaim+記憶 uid 自動記入
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
+// landing-pico2.html: Pico 2 W/Kaluma 1.2.1 セットアップ紹介（A-I 丁符、landing.html と同 CSS・同電話サポート規約）。手順の正は Setup.md B 節。landing.html CTA と Setup.md 冒頭に相互リンク。
 // landing.html 丁符: 全 h2 に A〜G、h3/h4/手順行に 文字+番号（A1-3・B1-6・F1・G1-3・G4-7=4 シチュエーション）、.tally バッジ・.supnote 電話サポート注記。口頭で 3 文字以内の参照場所を示す（v2.36 §64 追補）。
 // landing.html（ルート・静的公開用）: 「バックアップのとり方とレストアのしかた」節 = 備え 3 種 card + シチュエーション 4 種の行動手順 table.st（home ガイド txt.help と対応）。footer/仕様表の版表記 v2.36。
 // v2.36 §64（追補）: home() 末尾に details.ir-help（summary=t(lbl.help), 本文=t(txt.help) を innerHTML）。ロケール ja/en に lbl.help/txt.help 追加（備え 3 種=鍵ファイル・URL/パスワード記録・保持端末/一括DL、レストア 4 situ=スマホ交換・サーバー機材交換・故障読出可・故障読出不可＋最後の保持者消失で画像復旧不可の明記）。テスト helpBackup（waitForSelector 付き）。正は分割ファイル（wwwroot/one/ は §63 の生成物、要再生成）。
