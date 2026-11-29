@@ -38,6 +38,7 @@ export class RoomApp {
 		this.store = null; // HashStore 全アプリ 1 個（bodies/meta は横断共有、§7.5）
 		this.opfsOk = true;
 		this.view = { t: 'home' }; // 再描画用の現在画面
+		this._insecure = !window.isSecureContext; // v2.37 §65: セキュアコンテキスト制約（http LAN 等）を起動時から表示
 		this.forcedMsg = ''; // §12 強制ログアウト理由（ホームに 1 回表示）
 		this.usageT = 0; // §9.11 デバウンスタイマ
 		this.hdEls = null;
@@ -643,6 +644,7 @@ export class RoomApp {
 			this.forcedMsg = '';
 		}
 		this.renderTabs();
+		this._secWarn(this.main); // v2.37 §65
 		Vw.add(this.main, 'h3').textContent = t('lbl.room.list');
 		const list = await this.roomList(),
 			ljs = (AppSettings.state && AppSettings.state.lj) || {}; // v2.21 §48: 最終参加日の降順
@@ -694,6 +696,9 @@ export class RoomApp {
 			Vw.add(dt, 'div', { class: 'ir-helpbody' }).innerHTML = t('txt.help');
 		}
 	}
+	_secWarn(parent) { // v2.37 §65: セキュアコンテキスト外（http LAN 直結等）では WebCrypto/OPFS が失われるため永続利用不可
+		if (this._insecure) Vw.add(parent, 'div', { class: 'ir-secwarn' }).textContent = t('msg.sec.warn');
+	}
 	async homeLogin(nameB64U) { // §5.1 hash/QR 経由: 部屋ログイン画面
 		const list = await this.roomList();
 		const hit = list.find(x => (x.room.nm || '') === nameB64U) || null;
@@ -708,6 +713,7 @@ export class RoomApp {
 		Vw.rc(this.main);
 		const f = Vw.add(this.main, 'form', { class: 'ir-frm' }); // v2.15 §42: 実 form（ブラウザパスワードマネージャ検知）
 		Vw.add(f, 'h3').textContent = t('btn.login');
+		this._secWarn(f); // v2.37 §65
 		Vw.add(f, 'span', { class: 'ir-flbl', text: t('lbl.room.name') }); // v2.35 §62: 入力欄左上の小さなラベル（ログインフォーム）
 		const nmIn = Vw.ipt(f, { type: 'text', name: 'ir-nm', placeholder: t('lbl.room.name'), autocomplete: 'off' });
 		if (room && room.nm) nmIn.value = RoomApp.unB64(room.nm) || room.nm;
@@ -990,6 +996,7 @@ export class RoomApp {
 		Vw.rc(this.main);
 		const f = Vw.add(this.main, 'form', { class: 'ir-frm' }); // v2.15 §42: 実 form（パスワードマネージャ検知: username/new-password）
 		Vw.add(f, 'h3').textContent = t('btn.create');
+		this._secWarn(f); // v2.37 §65
 		const nmIn = Vw.ipt(f, { type: 'text', name: 'ir-cn', placeholder: t('lbl.room.name'), autocomplete: 'off' });
 		const uidIn = Vw.ipt(f, { type: 'text', name: 'ir-cuid', placeholder: t('lbl.username'), autocomplete: 'username' });
 		Vw.add(f, 'label').textContent = t('lbl.password'); // v2.3 §27: パスワードエリアにラベル

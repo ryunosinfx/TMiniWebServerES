@@ -57,7 +57,23 @@ LAN 上の IP は `hostname -I` 等で確認。ファイアウォールで **808
 | 形態 | アプリ URL | 接続先 | 備考 |
 |---|---|---|---|
 | **ワンボックス（最速）** | `http://<LAN-IP>:8080/img_room.html` | 同一 origin なので**接続設定は不要** | Pages を使わない最小構成 |
+> ⚠️ `http://<LAN-IP>` は**セキュアコンテキストではない**ため、この形のままでは部屋作成/ログインが動きません（A2.1 参照）。ワンボックスも https（下記 A2.1 の Caddy）で行ってください。
 | **GitHub Pages アプリ** | `https://<user>.github.io/.../img_room.html` | `wss://<LAN-IP>:8443` | https ページは `ws://`（非 TLS）をブラウザが遮断するため **A3 の wss 終端が必要** |
+
+### A2.1 セキュアコンテキストの必須条件（重要・全ブラウザ共通）
+
+ImageRoom は認証（WebCrypto: SHA-256 ハッシュ・ECDSA 署名）と保存（OPFS）を**ブラウザ標準 API** で行います。これらの API は**セキュアコンテキスト（https または localhost）でのみ利用可能**です。
+
+- `http://192.168.x.x:8080` のような **LAN IP 直結の http では、アプリは警告を表示し、部屋作成・ログイン・保存は動作しません**（Chromium/Firefox/Safari 実測。ブラウザは localhost と https 以外のオリジンではこれらの API を無効化します）。
+- LAN 内ワンボックスでも https が使えます — Caddy が TLS 終端を兼ねます:
+
+```bash
+caddy reverse-proxy --from :8443 --to 127.0.0.1:8080
+# アプリ URL: https://<LAN-IP>:8443/img_room.html  ← 静的+ws が同一 https origin（接続設定も不要）
+```
+
+- GitHub Pages 経由なら https が既定なので、接続先だけ `wss://<LAN-IP>:8443`（A3）にします。
+- 端末では初回に Caddy の自己証明書を信頼設定してください（http://localhost 開発は常に OK）。
 
 ### A3. wss 終端を 1 行（Caddy の例）
 
@@ -111,6 +127,13 @@ Pico 版は **http（LAN 内）のみ**の構成です — GitHub Pages（https�
 ブラウザの mixed-content 遮断で使えないため、**アプリ URL は Pico W 自身の静的配信**
 （`http://<pico-ip>:8080/img_room.html`）を使います。接続設定は不要です。
 
+> ⚠️ **ただし A2.1 の制約がそのまま効きます**: Pico 直結の http はセキュアコンテキストでないため、WebCrypto/OPFS が使えず **部屋作成・ログインは動作しません**（アプリが画面上に警告を出します）。Pico 版を実運用するには、LAN 内の別マシン（PC/NAS/Raspberry Pi）に https リバースプロキシを置き、Pico を https で噛ませてください:
+>
+> ```bash
+> caddy reverse-proxy --from :8443 --to <pico-ip>:8080
+> # 各端末からは https://<proxy-ip>:8443/img_room.html を開く（静的+ws ともプロキシ経由）
+> ```
+
 ### B1. Kaluma のフラッシュ
 
 [Kaluma 公式サイト](https://kalumajs.org/) から Pico W（または Pico2 W）用の `.uf2` をダウンロードし、
@@ -158,7 +181,7 @@ sudo npx kaluma shell
 > .load             # [log] ####1#getConnection ip:192.168.x.y と出れば OK
 ```
 
-ブラウザで **`http://<pico-ip>:8080/img_room.html`** → 部屋を作る/参加する。
+ブラウザで **`http://<pico-ip>:8080/img_room.html`** を開くと起動確認ができます（この段階では http なので A2.1 の警告が出てログインは不可）。実運用は上の https プロキシ経由 **`https://<proxy-ip>:8443/img_room.html`** で部屋を作る/参加する。
 
 ### B6. 注意（Pico 版）
 

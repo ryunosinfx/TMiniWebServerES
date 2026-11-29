@@ -147,6 +147,16 @@ body {
 	gap: 10px;
 	max-width: 560px;
 }
+.ir-secwarn {
+	/* v2.37 §65: セキュアコンテキスト制約の起動時警告 */
+	background: #5a2130;
+	border: 1px solid #ff7b7b;
+	color: #ffdada;
+	padding: 10px 12px;
+	border-radius: 8px;
+	margin: 8px 0;
+	font-size: .92em;
+}
 .ir-help {
 	margin-top: 16px;
 	border: 1px solid var(--ir-line, #3a4356);

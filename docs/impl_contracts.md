@@ -307,6 +307,8 @@ new RoomApp() .boot() // window.onload から呼ぶ
 // _onScanJoin(pack)(テストフック __IRAPP._onScanJoin): nm/pw+pendingNb+pendingClaim+記憶 uid 自動記入
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
+// v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// docs/ios_safari_compat.md: iPadOS/iPhoneOS Safari 非互換棚卸し（丁符 A-I）。実測: LAN http origin では crypto.subtle/OPFS/persist 消失→認証クラッシュ（iOS 限らず）。structuredClone(static フィールド)=iOS<15.4 で起動不可、:has()=15.4+、CompressionStream ガード済み縮退、persist()=16.4+。保証ライン iOS 16.4+。是正案4件+実機残課題5件。
 // landing-pico2.html: Pico 2 W/Kaluma 1.2.1 セットアップ紹介（A-I 丁符、landing.html と同 CSS・同電話サポート規約）。手順の正は Setup.md B 節。landing.html CTA と Setup.md 冒頭に相互リンク。
 // landing.html 丁符: 全 h2 に A〜G、h3/h4/手順行に 文字+番号（A1-3・B1-6・F1・G1-3・G4-7=4 シチュエーション）、.tally バッジ・.supnote 電話サポート注記。口頭で 3 文字以内の参照場所を示す（v2.36 §64 追補）。
 // landing.html（ルート・静的公開用）: 「バックアップのとり方とレストアのしかた」節 = 備え 3 種 card + シチュエーション 4 種の行動手順 table.st（home ガイド txt.help と対応）。footer/仕様表の版表記 v2.36。

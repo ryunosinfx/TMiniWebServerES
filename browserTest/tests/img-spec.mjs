@@ -41,6 +41,19 @@ process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filte
 		const bd = (d.querySelector('.ir-helpbody') || {}).textContent || '';
 		return sm.includes('バックアップ') && bd.includes('レストア') && bd.includes('故障') && bd.includes('サーバーモード') && bd.includes('スマホ');
 	}));
+	ck('secWarnOn', await L1.evaluate(async () => { // v2.37 §65: セキュアコンテキスト警告（フラグで表示/闥きを模擬）
+		const app = window.__IRAPP;
+		app._insecure = true;
+		await app.home();
+		const w = document.querySelector('.ir-secwarn');
+		return !!w && (w.textContent || '').includes('\u30bb\u30ad\u30e5\u30a2\u30b3\u30f3\u30c6\u30ad\u30b9\u30c8');
+	}));
+	ck('secWarnOff', await L1.evaluate(async () => {
+		const app = window.__IRAPP;
+		app._insecure = false;
+		await app.home();
+		return !document.querySelector('.ir-secwarn');
+	}));
 	await L1.click('button:has-text("部屋作成")');
 	await L1.fill('input[name="ir-cn"]', 'LS' + Date.now().toString(36).slice(-4));
 	await L1.fill('input[name="ir-cuid"]', 'LSU');

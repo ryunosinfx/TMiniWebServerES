@@ -52,6 +52,8 @@ footer a { color:var(--acc); }
 .tally { display:inline-block; min-width:1.9em; text-align:center; background:var(--acc); color:#fff; border-radius:6px; padding:1px 7px; margin-right:8px; font-size:.72em; font-weight:700; vertical-align:2px; letter-spacing:.04em; }
 .supnote { margin:18px auto 0; text-align:center; color:var(--mut); font-size:.95em; }
 .supnote b { color:var(--fg); }
+.warnbox { background:#3a1220; border:1px solid #ff7b7b; color:#ffdada; border-radius:12px; padding:12px 16px; margin:16px 0 0; font-size:.95em; }
+.warnbox pre.cmd { margin:10px 0 4px; }
 </style>
 </head>
 <body>
@@ -69,7 +71,8 @@ footer a { color:var(--acc); }
 		<div class="step"><b class="num">2</b><h3><span class="tally">A2</span>Wi-Fi とフォルダ準備</h3><p>kaluma shell で SSID/パスワードを登録し、<code>wwwroot</code> フォルダを作る（E 節）。</p></div>
 		<div class="step"><b class="num">3</b><h3><span class="tally">A3</span>サーバーを書いて起動</h3><p>PC でビルドし、基板へ転送。IP を確認してブラウザで開く（D・F・G 節）。</p></div>
 	</div>
-	<p>Pico 版は <b>http（LAN 内）のみ</b>の構成です。アプリ URL も Pico 自身の配信（<code>http://&lt;pico-ip&gt;:8080/img_room.html</code>）を使うので、<b>接続設定は不要</b>（同一 origin）。GitHub Pages（https）からつなぐ使い方をする場合は、PC・NAS 等の Node.js 版（<a href="./landing.html">landing.html</a> / Setup.md A 節）を選んでください。</p>
+	<div class="warnbox"><b>🔐 セキュアコンテキストの注意（先に読む重要事項）</b><br>ImageRoom の認証（WebCrypto）と保存（OPFS）は <b>https または localhost でしか動きません</b>。Pico が配信する <code>http://&lt;pico-ip&gt;:8080</code> 直結では、アプリが警告を表示し<b>部屋作成・ログインが動作しません</b>（Pico 単体では TLS を終端できません）。実運用には LAN 内の別マシン（PC/NAS/Raspberry Pi 等）に https リバースプロキシを置いて、Pico をその裏に噛ませます:<pre class="cmd">caddy reverse-proxy --from :8443 --to &lt;pico-ip&gt;:8080
+# 各端末からは https://&lt;proxy-ip&gt;:8443/img_room.html を開く（静的配信中継ともろもりがプロキシ経由）</pre>こうすれば https（＝セキュアコンテキスト）と <code>wss</code> が同時に成り立ち、接続設定も不要（同一 origin）になります。Node.js 版（<a href="./landing.html">landing.html</a> / Setup.md）ではこの工程が A2.1・A3 に対応します。</div>
 
 	<h2><span class="tally">B</span>用意するもの</h2>
 	<table class="st">
@@ -109,7 +112,7 @@ sudo npm run wwwload       # wwwroot 配下（アプリ一式・約 680KB / 46 �
 	<h2><span class="tally">G</span>起動確認とアクセス</h2>
 	<div class="grid">
 		<div class="card"><h4><span class="tally">G1</span>IP を確認</h4><p><code>sudo npx kaluma shell</code> → <code>.load</code> の出力に <code>getConnection ip:192.168.x.y</code> と出れば Wi-Fi 接続成功。<code>Ctrl + z</code> で抜ける。</p></div>
-		<div class="card"><h4><span class="tally">G2</span>ブラウザで開く</h4><p>LAN 内の端末から <b><code>http://&lt;pico-ip&gt;:8080/img_room.html</code></b> を開き、部屋を作る／参加する。接続設定は不要（同じ origin を参照）。</p></div>
+		<div class="card"><h4><span class="tally">G2</span>ブラウザで開く</h4><p>LAN 内の端末から <b><code>http://&lt;pico-ip&gt;:8080/img_room.html</code></b> を開くと、サーバーが立っていることの確認ができます（この段階では http なので 🔐 警告が出てログインはできません）。実際の部屋の作成・参加は、A 節の https リバースプロキシ経由 <code>https://&lt;proxy-ip&gt;:8443/img_room.html</code> で行ってください。</p></div>
 		<div class="card"><h4><span class="tally">G3</span>仲間へ共有</h4><p>同じ URL を渡すだけで OK（IP はルーターの MAC 固定で変わらないようにしておくと安心）。部屋名とパスワード、必要なら秘密鍵の扱いについては <a href="./landing.html">landing.html の G 節</a>を参照。</p></div>
 	</div>
 
@@ -119,7 +122,7 @@ sudo npm run wwwload       # wwwroot 配下（アプリ一式・約 680KB / 46 �
 		<tr><td>Wi-Fi に接続しない</td><td>SSID/パスワードの再設定（E 節）。2.4GHz 専門の電波か確認。基板の近くに AP</td></tr>
 		<tr><td>IP が分からない</td><td><code>.load</code>（G1）。kaluma shell に入れなければ LAN 内 ping スイープで増えたノードを探す（Setup.md 参照）</td></tr>
 		<tr><td>IP が変わった</td><td>ルーターの MAC アドレス固定で払い出しを固定。変わったら新しい URL/QR を共有</td></tr>
-		<tr><td>https（Pages）からつながらない</td><td>Pico 版は <code>ws://</code>（http）のみで、https ページからはブラウザに遮断されます。<b>Pico が配信する <code>http://…/img_room.html</code></b> を使うか、wss 終端付きの Node.js 版へ</td></tr>
+		<tr><td>https（Pages）からつながらない／http 直結で警告が出る</td><td>https ページからは <code>ws://</code> が遮断され、逆に http 直結はセキュアコンテキストでなく WebCrypto/OPFS が無効です（A 節の警告）。<b>https リバースプロキシ（Caddy 等）経由で https + wss に統一</b>するのが正解。Node.js 版の運用が難しい場合のみ Pico＋プロキシ構成を検討（Setup.md A2.1/B）</td></tr>
 		<tr><td>カメラで QR スキャンできない</td><td>カメラは https/localhost 限定。LAN の http では QR の PNG を「ファイル選択」で読み込む</td></tr>
 		<tr><td>枚数が増えると重い</td><td>Pico 版は RAM/スループットが小さいため数人・数百枚規模の軽量利用向け。〜10 万枚・複数部屋は Node.js 版（PC/NAS/Raspberry Pi）へ</td></tr>
 	</table>

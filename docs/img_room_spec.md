@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.36
+- ステータス: ドラフト v2.37
 - 日付: 2026-11-10
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -1769,3 +1769,18 @@ D) QR PNG 復号: アプリ QRTool で生成した `TMIWR1:` QR を canvas→jsQ
 - **追補（landing.html）**: ルート `landing.html`（GitHub Pages 公開用紹介ページ）にも同じ内容を静的な節「バックアップのとり方とレストアのしかた」として追加。平時の備え 3 種（カード）+ 4 シチュエーション別の「どう行動するか」手順表（`table.st`）。アプリ内 home ガイド（t('txt.help')）と記述は対応させる。ページ版数表記は v2.36 に更新。
 - **追補（丁符・電話サポート）**: landing.html の全見出しと手順行に**丁符**（3 文字以内の英数字、口頭照合用）を付与。h2=セクション文字 A〜G（A はじめ方/B 何ができる/C 構成/D コマンド/E 仕様とテスト/F 保存エリア/G バックアップ）、h3/h4・状況別手順行は 文字+番号（A1〜A3、B1〜B6、F1=確実な全消去、G1〜G3=備え、G4〜G7=スマホ交換/サーバー機材交換/故障・読出可/故障・読出不可）。`.tally` バッジ + wrap 先頭に「問い合わせ時は丁符を読む」注記（.supnote）。
 - **追補（landing-pico2.html）**: Pico 2 W + Kaluma 1.2.1 セットアップの紹介ページを新規作成（landing.html と同デザイン・同丁符規約）。A 全体像 / B 用意するもの / C Kaluma フラッシュ（BOOTSEL→RPI-RP2→.uf2、Pico 2 W 用は kalumajs.org）/ D ビルド環境（build-essential・npm install）/ E Wi-Fi 設定（kaluma shell storage.setItem WIFI_*・.mkdir wwwroot・2.4GHz/WPA2/DHCP のみ）/ F ビルドと転送（npm run build→build_flash→wwwload）/ G 起動確認（.load で IP、http://pico:8080/img_room.html、接続設定不要）/ H つまずき（wss 不可・QR カメラ不可・MAC 固定・規模上限→Node.js 版）/ I バックアップは landing G 節へ誘導。Pico は中継のみで写真を保存しない図付き。landing.html CTA・Setup.md に相互リンク（詳細手順の正は Setup.md B 節）。
+
+
+## §65（v2.37 追加）: セキュアコンテキスト制約の正面記載と起動時警告
+
+### 要求
+- iPadOS/iPhoneOS Safari 非互換の洗い出し（→ docs/ios_safari_compat.md に実測レポート）を受け、**セキュアコンテキストによる制約をdocs に正面から記載**し、**起動時の画面に警告**を出す。
+
+### 実装
+- **アプリ**: `RoomApp` コンストラクタで `this._insecure = !window.isSecureContext`。`_secWarn(parent)` を home()/ログインフォーム/作成フォームの冒頭に配置 — insecure 時に `div.ir-secwarn`（赤枠バッジ、i18n `msg.sec.warn`: 「⚠️ セキュアコンテキストではありません…https または localhost で利用を」）表示。ボタン無効化はせず警告のみ（縮退状態でも閲覧導線は残す）。テストは localhost=secure のため影響ゼロ。検査 `secWarnOn`/`secWarnOff`（`_insecure` フラグ切替で home() 再描画→バナー出現/消滅）。LAN IP origin 実演で landing/フォーム両方にバナー確認。
+- **docs（正面記載）**:
+  - `docs/ios_safari_compat.md`（新規・丁符 A〜I）: 実測ベースの非互換レポート。LAN http では WebCrypto/OPFS/persist が消え認証が TypeError でクラッシュ（Chromium 実証）、iOS 15.4 未満は structuredClone で起動不可、保証ライン iOS/iPadOS 16.4+ 等。
+  - `Setup.md`: **A2.1「セキュアコンテキストの必須条件」**新設（https/localhost 限定・Caddy :8443 でワンボックスも https・Pages 経由は wss）。A2 ワンボックス行に警告注記。**B 節（Pico）に警告ブロック**（直結 http は縮退、`caddy reverse-proxy --from :8443 --to <pico-ip>:8080` で https 化して実運用）、B5 を実態記述に修正。
+  - `landing.html`: C 節（システム構成）に `.warnbox`「🔐 セキュアコンテキストが必要」追記。
+  - `landing-pico2.html`: A 節末尾を警告ブロックに置換（Pico 単体 TLS 不可＝リバースプロキシ必須・コマンド例）、G2 と H 表を https プロキシ経由運用の実態に整合。
+- 教訓: 「静的配信だけ https」では足りず、**アプリ.origin と ws 終端の両方**がセキュアでないと機能しない。Pico のような TLS 非対応機器は前面プロキシ前提で語る。
