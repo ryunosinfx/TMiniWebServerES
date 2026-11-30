@@ -36,11 +36,14 @@ export const TMWS = {
 					rRs.push('/([-\\._0-9a-zA-Z%]*)');
 				} else if (s) {
 					rRs.push('/');
-					rRs.push(s);
+					// リテラル区間は正規表現メタをエスケープ（'.' 等の誤一致防止）
+					rRs.push(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 				}
 			}
 			rRs.push('$');
-			const routeRegex = new RegExp(rRs.join(EMPTY));
+			// ^アンカー必須: 無しだと '/simple$' が '/x/simple' など部分一致でヒットする
+			// （'/' ルートは '/$' となり全パスに一致していた）
+			const routeRegex = new RegExp('^' + rRs.join(EMPTY));
 			currentRouteHeaders.push({
 				route: urlPath,
 				method: method.toUpperCase(),

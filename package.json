@@ -31,6 +31,10 @@
 		"build": "rollup ./TMiniWebServerES/main.js --file bundle.js -f cjs",
 		"buildSample": "rollup ./TMiniWebServerES/SampleServer.js --file bundleSample.cjs -f cjs",
 		"build_flash": "rollup ./TMiniWebServerES/main.js --file bundle.js -f cjs;kaluma flash bundle.js",
+		"build-min": "node ./tools/server_min_build.mjs",
+		"server-min": "cd ./TMiniWebServerES;node ./SampleServer.min.js start",
+		"build-union": "node ./tools/server_union_build.mjs",
+		"server-union": "cd ./TMiniWebServerES;node ./SampleServer.union.cjs",
 		"imgone": "node tools/imgroom_one.mjs",
 		"imgallinone": "node tools/imgroom_allinone.mjs",
 		"imgbuild": "node tools/imgroom_one.mjs && node tools/imgroom_allinone.mjs"

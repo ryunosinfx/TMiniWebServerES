@@ -5,6 +5,9 @@ laninfo.txt
 node_modules
 ./node_modules/*
 bundle*.*js
+TMiniWebServerES/SampleServer.min.js
+TMiniWebServerES/SampleServer.union.js
+TMiniWebServerES/SampleServer.union.cjs
 .env
 .npm-cache/
 .playwright-browsers/

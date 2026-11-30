@@ -320,6 +320,40 @@ npm run server
 
 http://localhost:8080/index.html
 
+### 単一ファイル MIN 版での実行（Node.js）
+
+サーバーモジュール一式（TMiniWebServerES.js / Util / Utils / sha1）と SampleServer を 1 ファイルに統合・minify した Node 版をビルドできます（ビルド依存の rollup/terser は `tools/deps/` に隔離、ルートの npm install 不要）。
+
+```bash
+npm run build-min   # TMiniWebServerES/SampleServer.min.js を生成
+npm run server-min  # 生成された min 版を起動
+```
+
+`SampleServer.min.js` はビルド成果物のため `.gitignore` 対象です。ソース（`TMiniWebServerES/*.js`）を編集したら再ビルドしてください。
+
+### UNION 版（全内包 1 ファイル・コピペ用）
+
+サーバーモジュール + SampleServer + wwwroot 直下の静的ファイル（デモ一式）まで 1 つの CJS ファイル `TMiniWebServerES/SampleServer.union.cjs` に統合します。wwwroot ディレクトリ不要で単体動作するため、SSH ターミナルへのコピペ 1 回でデモを起動したい場面向けです。
+
+```bash
+npm run build-union   # TMiniWebServerES/SampleServer.union.cjs を生成
+npm run server-union  # 実行
+```
+
+コピペ運用例（bash ヒアドキュメント。区切りをシングルクォートで囲むと展開されず安全）:
+
+```bash
+cat > server.cjs <<'EON'
+# ここに SampleServer.union.cjs の中身をそのまま貼り付け
+EON
+node server.cjs
+```
+
+- 読み込まれると 8080 番へ自動起動します（`start` 引数不要、多重起動ガード付き）
+- 組み込み資産は CWD 非依存で配信されます。`../wwwroot` が実在すれば modules/css 等のサブディレクトリはファイルシステムから補完配信されます
+- ImageRoom 系の `modules/`・`one/`（合計 1MB 超）は同梱しません（ImageRoom 側には専用の all-in-one ビルドがあります）
+- CJS 採用の理由: `node` REPL は静的 import 文の貼り付けを拒否するため（require 形式なら可）。ただし REPL への large paste は行単位評価で重いので、上記のヒアドキュメント → `node` 実行を推奨します
+
 ## Webブラウザでの動作確認（自動ブラウザテスト）
 
 クライアント側JS（ws_test / ws_chat / ws_chat2 のファイル共有など）の実ブラウザ動作を、
