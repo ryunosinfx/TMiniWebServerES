@@ -383,6 +383,8 @@ export class RoomApp {
 		Vw.click(e.trash, () => this.trashView());
 		e.bulk = Vw.btn(this.hd, { class: 'ir-btn' }); // §9.10
 		Vw.click(e.bulk, () => this.bulkDl());
+		e.thumbs = Vw.btn(this.hd, { class: 'ir-btn' }); // v2.38 §66: サムネだけ取得
+		Vw.click(e.thumbs, () => this._thumbSync());
 		e.menu = Vw.btn(this.hd, { class: 'ir-btn' }); // 作成者メニュー §5.2
 		Vw.click(e.menu, () => this.roomMenu());
 		e.tgs = Vw.btn(this.hd, { class: 'ir-btn' }); // v2.27 §54: タグ同期（押した人に全参加者のタグ情報を収集）
@@ -410,6 +412,7 @@ export class RoomApp {
 		e.trash.title = t('btn.trash');
 		e.trash.setAttribute('aria-label', t('btn.trash'));
 		Vw.sT(e.bulk, t('btn.bulkdl'));
+		Vw.sT(e.thumbs, t('btn.thumbs.get'));
 		Vw.sT(e.menu, '⚙️'); // v2.0 §24: 部屋設定は歯車絵文字（title/aria に語義維持）
 		e.menu.title = t('btn.room.menu');
 		e.menu.setAttribute('aria-label', t('btn.room.menu'));
@@ -1217,6 +1220,7 @@ export class RoomApp {
 		Toast(t('msg.room.created') + ' ' + nmRaw);
 		AppSettings.setNested('MODE.' + rid, 'normal').catch(e => ef(e, 'room_app.mode'));
 		this.saveLastDef({ nm: nmRaw, uid }).catch(e => ef(e, 'room_app.lastDef')); // v2.3 §27: 次回作成の初期値
+		this._qrOffer(ctx, pw); // v2.38 §66: 作成成功後 URL/パスワード QR の DL を提案
 	}
 	// ---- QR スキャン（§5.4: camera→error なら PNG file→text paste）----
 	scanFlow(onFound) {
@@ -1495,6 +1499,7 @@ export class RoomApp {
 			} else if (p.ir === IR.B) hk.onB(p, from);
 			else if (p.ir === IR.TG) this._onTG(ctx, p, from).catch(e => ef(e, 'room_app.TG')); // v2.19 §46
 			else if (p.ir === IR.TY) this._onTY(ctx, p).catch(e => ef(e, 'room_app.TY')); // v2.27 §54
+			else if (p.ir === IR.P) this._onThumb(ctx, p, from).catch(e => ef(e, 'room_app.thumbP')); // v2.38 §66
 		};
 		// ---- セッションイベント（§12 Toast/強制ログアウト）----
 		ctx.session.on('open', () => {
@@ -2402,6 +2407,129 @@ export class RoomApp {
 		} catch (e) { /* ef(e, 'room_app.roomUrl'); */ }
 		const cl = this._claimFor(ctx); // v2.20 §47: 3 節目に作成者クレーム（旧クライアントは ws 部以後を無視するため後方互換）
 		return `${base}#${encodeURIComponent(ctx.nb)}${b64 || cl ? ':' + (b64 || '') : ''}${cl ? ':' + cl : ''}`;
+	}
+	// ---- v2.38 §66: 部屋作成後の QR 保存提案（URL QR + パスワード QR の PNG 2 枚）----
+	async _qrOffer(ctx, pw) {
+		try {
+			if (!ctx || !pw) return;
+			if (!window.confirm(t('msg.qr.offer'))) return;
+			const flat = v => String(v || '').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60) || 'room';
+			const nm = flat(RoomApp.unB64(ctx.nb) || ctx.nb || ctx.rid);
+			for (const pair of [
+				[this.roomUrl(ctx), 'imgroom-qr-url-' + nm + '.png'],
+				[qrPack(ctx.nb, pw, this._claimFor(ctx)), 'imgroom-qr-pw-' + nm + '.png'],
+			]) {
+				const r = await QRTool.make(pair[0], { size: this.cfg.QR_SIZE_PX, level: this.cfg.QR_CORRECT_LEVEL });
+				if (!r || r.failed) {
+					Toast(t('msg.qr.offer.fail'));
+					return;
+				}
+				const b = await QRTool.pngBlob(r.canvas);
+				if (!b) {
+					Toast(t('msg.qr.offer.fail'));
+					return;
+				}
+				this.dl(b, pair[1]);
+			}
+			Toast(t('msg.qr.offer.ok'));
+		} catch (e) {
+			ef(e, 'room_app.qrOffer');
+		}
+	}
+	// ---- v2.38 §66: サムネイルだけ取得（本体は下ろさず、PNG サム 128px 断片のみ交換）----
+	async _thumbSync() {
+		const ctx = this.activeCtx ? this.activeCtx() : null;
+		if (!ctx || !ctx.session || !ctx.sheet || !ctx.collection) return;
+		if (!ctx.session._st || !ctx.session._st.authed) return;
+		if (ctx._thBusy) return; // 連打防止（進行中に再実行しない）
+		const uid = ctx.session.uid;
+		const want = [];
+		for (const it of ctx.collection.roomItems()) { // 部屋の全件（自房 manifest 外＝本体未所持）
+			const h = it.h10;
+			if (!h || it.trashed || it.inManifest || ctx.sheet.thumbs.get(h)) continue; // 本体持つものはシート再合成で足りる
+			let holder = null;
+			for (const [pu, set] of ctx.collection.peerHolds) if (pu !== uid && set && set.has(h)) { holder = pu; break; }
+			if (holder) want.push({ h, holder }); // 保持者=本体を持つ人（サム未生成でもその場で生成できる）
+		}
+		if (!want.length) {
+			Toast(t('msg.thumbs.none'));
+			return;
+		}
+		ctx._thPend = new Map();
+		ctx._thBusy = true;
+		Toast(t('msg.thumbs.start', { n: want.length }));
+		let got = 0, i = 0;
+		const sleep = ms => new Promise(r => setTimeout(r, ms));
+		for (i = 0; i < want.length; i += 6) { // 6 件バッチ＋応答待ち（Pico 中継の送信バッファ保護 §8.6 同趣旨）
+			const batch = want.slice(i, i + 6);
+			for (const q of batch) {
+				ctx._thPend.set(q.h, { parts: {}, got: 0, n: 0, uid: q.holder, done: false });
+				try {
+					ctx.session.sendFrame({ ir: IR.P, to: q.holder, q: q.h });
+				} catch (e) {
+					ctx._thPend.delete(q.h);
+				}
+			}
+			const t0 = Date.now();
+			while (Date.now() - t0 < 6000 && batch.some(q => { const st = ctx._thPend.get(q.h); return st && !st.done; })) await sleep(250);
+			for (const q of batch) {
+				const st = ctx._thPend.get(q.h);
+				if (st && st.done) got++;
+				ctx._thPend.delete(q.h);
+			}
+		}
+		ctx._thBusy = false;
+		if (got) try { ctx.setItems(); } catch (e) { ef(e, 'room_app.thumbSet'); }
+		Toast(t(got ? 'msg.thumbs.done' : 'msg.thumbs.fail', { n: got }));
+	}
+	async _onThumb(ctx, p, from) {
+		if (!ctx.session._st || !ctx.session._st.authed) return;
+		const uid = ctx.session.uid;
+		const sleep = ms => new Promise(r => setTimeout(r, ms));
+		if (p.q && p.to === uid) { // 依頼受信: 本体からその場でサム生成 → b64url 断片で差し出し
+			if (ctx.collection.isTrashed(p.q) || !ctx.collection.mset.has(p.q)) return;
+			let ab = null;
+			try {
+				ab = await ctx.collection.store.get(p.q); // 未保持なら無応答（nf 相当）
+			} catch (e) {
+				ef(e, 'room_app.thumbBody');
+			}
+			if (!ab) return;
+			let blob = null;
+			try { // 既定の差し出しFmt（シート合成と同じ生成経路）
+				blob = await ImgProc.thumb(ImgProc.ab2blob(ab, this.cfg.SHEET_FMT), this.cfg.THUMB_BASE_PX || 128);
+			} catch (e) {
+				ef(e, 'room_app.thumbMake');
+			}
+			if (!blob) return;
+			const b64 = Y.B2U(Y.u2B(new Uint8Array(await blob.arrayBuffer()))); // bytes→base64→b64url
+			const CH = 5500, n = Math.ceil(b64.length / CH);
+			for (let i = 0; i < n; i++) {
+				if (!ctx.session.ws) return; // 切断で断片送信中止
+				try {
+					ctx.session.sendFrame({ ir: IR.P, to: from, h: p.q, i, n, d: b64.slice(i * CH, (i + 1) * CH) });
+				} catch (e) {
+					return;
+				}
+				if (i < n - 1) await sleep(40); // 中継への連投間隔
+			}
+		} else if (p.h && Number.isInteger(p.i) && Number.isInteger(p.n) && p.to === uid) { // 断片受信: h10 キーで再接続
+			const st = ctx._thPend && ctx._thPend.get(p.h);
+			if (!st || st.done || from !== st.uid || typeof p.d !== 'string' || p.i < 0 || p.i >= p.n) return;
+			if (st.parts[p.i]) return;
+			st.parts[p.i] = p.d;
+			st.got++;
+			st.n = p.n;
+			if (st.got === p.n) try {
+				const cat = [];
+				for (let i = 0; i < p.n; i++) cat.push(st.parts[i] || '');
+				const u8 = new Uint8Array(Y.B2a(cat.join('').split('-').join('+').split('_').join('/')));
+				ctx.sheet.setThumb(p.h, new Blob([u8], { type: 'image/png' })); // 以後のシート合成はこの PNG を使う
+				st.done = true;
+			} catch (e) {
+				ef(e, 'room_app.thumbAsm');
+			}
+		}
 	}
 	async qrInto(host, text, { size, file, note, secret } = {}) {
 		Vw.rc(host);

@@ -2008,6 +2008,11 @@ ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 	await D.waitForFunction(() => document.querySelectorAll('.ir-crd').length >= 2, null, { timeout: 12000 }).catch(() => {}); // v2.23: home 再描画窓でカード欠如の状態を待つ
 	let cards = await cardsGet();
 	for (let t5 = 0; t5 < 3 && cards.length < 2; t5++) { await D.waitForTimeout(1500); cards = await cardsGet(); } // 再描画の一時的空欄対応
+		if (cards.length < 2) { // ランディング再読込で再試行（OPFS 部屋カード生成遅延対策・v2.38）
+			await D.goto(BASE + '/img_room.html');
+			await D.waitForTimeout(2500);
+			cards = await cardsGet();
+		}
 	if (!(cards[0] && cards[0].t.includes('DLY') && cards[1] && cards[1].t.includes('DLX'))) { await D.waitForTimeout(1500); cards = await cardsGet(); }
 	ck('dlLj', cards[0].t.match(/\d{4}-\d{2}-\d{2}-\d{2}-\d{2}/) !== null, cards[0].t.slice(0, 40));
 	ck('dlCount', cards[0].t.includes('1 枚') && cards[1].t.includes('1 枚')); // RY(新)→RX(旧)… 降順
@@ -2298,6 +2303,61 @@ ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 	ck('tgSyncAlone', true);
 	await Y1.close();
 	await Y2.close();
+}
+{ // v2.38 §66: 作成後 QR 保存提案（URL+PW PNG×2）/ 「サムネだけ取得」ボタン
+	const Z1 = await mk('Z66'), Z2 = await mk('Z66b');
+	const dlQR = [], dlgZ = [];
+	Z1.on('dialog', d => { dlgZ.push(d.message()); d.accept().catch(() => {}); });
+	Z1.on('download', d => dlQR.push(d.suggestedFilename()));
+	await Z1.goto(BASE + '/img_room.html');
+	await Z1.waitForSelector('button:has-text("部屋作成")', { timeout: 15000 });
+	await Z1.evaluate(() => { // headless では confirm の dialog イベントが出ないためページ側で捕まえる
+		const oc = window.confirm;
+		window.confirm = m => {
+			(window.__cf66 = window.__cf66 || []).push(String(m));
+			return oc.call(window, m);
+		};
+	});
+	await Z1.click('button:has-text("部屋作成")');
+	const NB66 = 'T66' + Date.now().toString(36);
+	await Z1.fill('input[name="ir-cn"]', NB66);
+	await Z1.fill('input[name="ir-cuid"]', 'qrhost');
+	await Z1.fill('input[name="ir-cpw"]', 'pw66pass');
+	await Z1.click('.ir-frm button:has-text("部屋作成")');
+	ck('qr66Created', !!(await Z1.waitForSelector('input[type=file]', { timeout: 60000 }).catch(() => null)));
+	// confirm は doCreate 同期内で発火（モーダルで進行を止める）→ 発火待ち
+	ck('qr66Ask', !!(await Z1.waitForFunction(() => (window.__cf66 || []).some(m => m.includes('QR')), null, { timeout: 20000, polling: 300 }).then(() => true).catch(() => false)), JSON.stringify(dlgZ).slice(0, 160));
+	for (let t66 = 0; t66 < 24 && dlQR.length < 2; t66++) await Z1.waitForTimeout(500);
+	ck('qr66Dl', dlQR.filter(n => /^imgroom-qr-url-/.test(n)).length === 1 && dlQR.filter(n => /^imgroom-qr-pw-/.test(n)).length === 1, JSON.stringify(dlQR));
+	const du66 = await Z1.evaluate(() => { // 96px 単色 PNG
+		const c = document.createElement('canvas');
+		c.width = 96;
+		c.height = 96;
+		const g = c.getContext('2d');
+		g.fillStyle = '#40a0ff';
+		g.fillRect(0, 0, 96, 96);
+		return c.toDataURL('image/png');
+	});
+	await Z1.setInputFiles('input[type=file]', { name: 'z66.png', mimeType: 'image/png', buffer: Buffer.from(du66.split(',')[1], 'base64') });
+	ck('qr66Shared', !!(await Z1.waitForFunction(() => document.querySelectorAll('.ir-thumb').length >= 1, null, { timeout: 30000 }).catch(() => null)));
+	await Z2.goto(BASE + '/img_room.html');
+	await Z2.waitForTimeout(1500);
+	const jb66 = Z2.locator('button:has-text("参加")'); // 参加フォームを開く（自房なしのランディング）
+	if (await jb66.count()) await jb66.first().click();
+	await Z2.waitForSelector('input[name="ir-nm"]', { timeout: 15000 });
+	await Z2.fill('input[name="ir-nm"]', NB66);
+	await Z2.fill('input[name="ir-uid"]', 'guest66');
+	await Z2.fill('input[name="ir-pw"]', 'pw66pass');
+	await Z2.click('.ir-frm button:has-text("ログイン")');
+	ck('z66Joined', !!(await Z2.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 60000 }).catch(() => null)));
+	ck('z66PeerHolds', !!(await Z2.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return c && [...c.collection.peerHolds.values()].some(st => st.size >= 1); }, null, { timeout: 30000, polling: 500 }).catch(() => null)));
+	ck('z66NoThumbYet', await Z2.evaluate(() => { const c = window.__IRAPP.activeCtx(); return c.sheet.thumbs.size === 0 && c.collection.mset.size === 0; }));
+	ck('z66Btn', await Z2.evaluate(() => [...document.querySelectorAll('.ir-hd button')].some(b => (b.textContent || '').includes('サムネ'))));
+	await Z2.click('.ir-hd button:has-text("サムネ")');
+	ck('z66ThumbGot', !!(await Z2.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return c.sheet.thumbs.size >= 1; }, null, { timeout: 45000, polling: 500 }).catch(() => null)));
+	ck('z66StillNoBody', await Z2.evaluate(() => window.__IRAPP.activeCtx().collection.mset.size === 0));
+	await Z1.close();
+	await Z2.close();
 }
 await N9.close();
 await K1.close();

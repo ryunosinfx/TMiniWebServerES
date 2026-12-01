@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.37
+- ステータス: ドラフト v2.38
 - 日付: 2026-11-10
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -1784,3 +1784,16 @@ D) QR PNG 復号: アプリ QRTool で生成した `TMIWR1:` QR を canvas→jsQ
   - `landing.html`: C 節（システム構成）に `.warnbox`「🔐 セキュアコンテキストが必要」追記。
   - `landing-pico2.html`: A 節末尾を警告ブロックに置換（Pico 単体 TLS 不可＝リバースプロキシ必須・コマンド例）、G2 と H 表を https プロキシ経由運用の実態に整合。
 - 教訓: 「静的配信だけ https」では足りず、**アプリ.origin と ws 終端の両方**がセキュアでないと機能しない。Pico のような TLS 非対応機器は前面プロキシ前提で語る。
+
+
+## §66（v2.38 追加）: 作成時の QR DL 提案 / サムネイルだけ取得
+
+### 要求
+- 部屋作成時に URL と Pass の QR コードの DL を Confirm で提案し、OK なら DL する。
+- サムネイルの同期に時間がかかるので、サムネイルだけ取得するボタンを追加する。
+
+### 実装
+- **QR 提案**: `doCreate` 成功末尾で `_qrOffer(ctx, pw)` — `window.confirm(msg.qr.offer)` → OK なら (1) `roomUrl(ctx)` の URL QR、(2) `qrPack(nb, pw, claim)` のパスワード QR を `QRTool.make → pngBlob → dl()` で **PNG 2 枚**保存（`imgroom-qr-url-<部屋名>.png` / `imgroom-qr-pw-…`）。辞退は既存 QR タブから。
+- **サムネだけ取得**: 新フレーム `IR.P='p'`（認証後データ系、room_session case 'p'→room_app ルータ）。依頼 `{ir:'p', to:holderUid, q:h10}` → 保持者は本体から `ImgProc.ab2blob(ab, SHEET_FMT)→thumb(128px)` をその場で生成し `{h,i,n,d}`（b64url 5500 文字/断片・40ms 間隔=Pico 送信バッファ保護 §8.6 同趣旨）で応答 → 依頼側は h10 キーで再接続し `sheet.setThumb`。**本体は下ろさない**。ボタンはヘッダ（`btn.thumbs.get`），対象は `roomItems()` のうち `inManifest=false`（本体未所持）でシートサムネ未生成のもの、保持者は `peerHolds` から 6 件バッチ+6s 応答待ち。
+- 注意点（教訓）: `Y.B2U` は base64→b64url の**文字列変換**で、バイト→base64 は `Y.u2B` が必要（取り違えると provide 側が例外で無応答→依頼側タイムアウト）。headless Chromium では `confirm` がイベントを出さず自動承認されることがあり、テストはページ側 `window.confirm` ラッパで発火を捕まえる。
+- テスト: img-spec §66（`qr66Created/Ask/Dl/Shared` + `z66Joined/PeerHolds/NoThumbYet/Btn/ThumbGot/StillNoBody`）。§59 の部屋カード生成遅延 flake に再読込リトライ追加。

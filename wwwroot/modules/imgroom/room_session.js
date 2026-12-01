@@ -729,6 +729,7 @@ export class RoomSession {
 			case 'S':
 			case 'T':
 			case 'X':
+			case 'p': // v2.38 §66: サムネ取得（q/h）→ room_app ルータ
 			case 'y': // v2.27 §54: タグ同期（q/a）→ room_app ルータへ
 			case 'g': // v2.19 §46: タグ登録表（q/reg）→ room_app ルータへ（ir は 1 文字規約）
 				if (!this._st.authed) return; // データ系は認証後有効（§6.1）
