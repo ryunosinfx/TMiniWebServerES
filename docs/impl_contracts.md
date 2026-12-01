@@ -308,6 +308,7 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// landing §67: landing.html に H 節（H1 Ubuntu / H2 RasPiOS / H3 ufw+systemd+検証、NodeSource・Caddy・npm install 禁止の各ワンライナー、丁符 H*）。pre.cmd に copybtn 📋（clipboard→execCommand フォールバック、✅/⚠️）を JS で全自動付与（landing-pico2 も）。footer/仕様表 v2.38。書き込みは encode 先行→tmp→os.replace 運用化。
 // v2.38 §66: doCreate→_qrOffer（confirm→URL QR+PW QR の PNG 2 枚 DL、imgroom-qr-{url,pw}-<nm>.png）。IR.P='p' フレーム（q 依頼/h,i,n,d 断片 b64url 5500・40ms 間隔）、保持者が本体→ImgProc.thumb 即時生成、room_app._thumbSync（6 件バッチ+6s、roomItems の inManifest=false 対象、peerHolds から holder、sheet.setThumb）+ ヘッダ btn.thumbs.get。Y.B2U は文字列変換（bytes→b64 は Y.u2B）。テスト §66。
 // docs/ios_safari_compat.md: iPadOS/iPhoneOS Safari 非互換棚卸し（丁符 A-I）。実測: LAN http origin では crypto.subtle/OPFS/persist 消失→認証クラッシュ（iOS 限らず）。structuredClone(static フィールド)=iOS<15.4 で起動不可、:has()=15.4+、CompressionStream ガード済み縮退、persist()=16.4+。保証ライン iOS 16.4+。是正案4件+実機残課題5件。
 // landing-pico2.html: Pico 2 W/Kaluma 1.2.1 セットアップ紹介（A-I 丁符、landing.html と同 CSS・同電話サポート規約）。手順の正は Setup.md B 節。landing.html CTA と Setup.md 冒頭に相互リンク。

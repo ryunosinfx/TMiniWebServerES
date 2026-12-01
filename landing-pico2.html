@@ -34,6 +34,9 @@ figure.diagram { margin:20px 0 0; background:var(--card); border:1px solid var(-
 figure.diagram pre { margin:0; color:var(--fg); font-size:.86em; line-height:1.5; }
 figure.diagram figcaption { color:var(--mut); font-size:.86em; margin-top:8px; }
 pre.cmd { background:#0a0f1a; border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow-x:auto; font-size:.88em; }
+pre.cmd { position:relative; }
+.copybtn { position:absolute; top:6px; right:6px; background:#1b2436; border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:2px 9px; cursor:pointer; font-size:.9em; }
+.copybtn:hover { border-color:var(--acc); }
 table { border-collapse:collapse; width:100%; margin-top:12px; font-size:.92em; }
 th,td { border:1px solid var(--line); padding:8px 10px; text-align:left; }
 th { background:var(--card); }
@@ -134,5 +137,47 @@ sudo npm run wwwload       # wwwroot 配下（アプリ一式・約 680KB / 46 �
 
 	<footer>ImageRoom · Pico 2 W / Kaluma 1.2.1 · 詳細手順: <a href="./Setup.md">Setup.md（B 節）</a> · 紹介: <a href="./landing.html">landing.html</a> · <a href="./docs/img_room_spec.md">Spec</a></footer>
 </div>
+<script>
+// 各 pre.cmd に 📋（ワンクリックコピー）。https 以外では textarea フォールバック
+document.querySelectorAll('pre.cmd').forEach(function (p) {
+	const txt = p.innerText;
+	const b = document.createElement('button');
+	b.type = 'button';
+	b.className = 'copybtn';
+	b.textContent = '\ud83d\udccb';
+	b.setAttribute('aria-label', 'コマンドをコピー');
+	const fb = function () {
+		const ta = document.createElement('textarea');
+		ta.value = txt;
+		ta.style.position = 'fixed';
+		ta.style.opacity = '0';
+		document.body.appendChild(ta);
+		ta.select();
+		let ok = false;
+		try {
+			ok = document.execCommand('copy');
+		} catch (e) {
+			ok = false;
+		}
+		ta.remove();
+		return ok;
+	};
+	const mark = function (ok) {
+		b.textContent = ok ? '\u2705' : '\u26a0\ufe0f';
+		setTimeout(function () {
+			b.textContent = '\ud83d\udccb';
+		}, 1600);
+	};
+	b.addEventListener('click', function () {
+		if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(txt).then(function () {
+			mark(true);
+		}, function () {
+			mark(fb());
+		});
+		else mark(fb());
+	});
+	p.appendChild(b);
+});
+</script>
 </body>
 </html>

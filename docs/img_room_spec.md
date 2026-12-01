@@ -1797,3 +1797,19 @@ D) QR PNG 復号: アプリ QRTool で生成した `TMIWR1:` QR を canvas→jsQ
 - **サムネだけ取得**: 新フレーム `IR.P='p'`（認証後データ系、room_session case 'p'→room_app ルータ）。依頼 `{ir:'p', to:holderUid, q:h10}` → 保持者は本体から `ImgProc.ab2blob(ab, SHEET_FMT)→thumb(128px)` をその場で生成し `{h,i,n,d}`（b64url 5500 文字/断片・40ms 間隔=Pico 送信バッファ保護 §8.6 同趣旨）で応答 → 依頼側は h10 キーで再接続し `sheet.setThumb`。**本体は下ろさない**。ボタンはヘッダ（`btn.thumbs.get`），対象は `roomItems()` のうち `inManifest=false`（本体未所持）でシートサムネ未生成のもの、保持者は `peerHolds` から 6 件バッチ+6s 応答待ち。
 - 注意点（教訓）: `Y.B2U` は base64→b64url の**文字列変換**で、バイト→base64 は `Y.u2B` が必要（取り違えると provide 側が例外で無応答→依頼側タイムアウト）。headless Chromium では `confirm` がイベントを出さず自動承認されることがあり、テストはページ側 `window.confirm` ラッパで発火を捕まえる。
 - テスト: img-spec §66（`qr66Created/Ask/Dl/Shared` + `z66Joined/PeerHolds/NoThumbYet/Btn/ThumbGot/StillNoBody`）。§59 の部屋カード生成遅延 flake に再読込リトライ追加。
+
+
+## §67（追加・docs/landing）: WebSocket サーバー環境整備の追記とワンクリックコピー
+
+### 要求
+- ランディングページに WebSocket サーバーの環境整備（Pico2 は別ページとして Ubuntu と RasPi OS の Node.js セットアップ）を追記。ワンライナーをワンクリックでコピー可能に。
+
+### 実装（landing.html / landing-pico2.html）
+- **landing.html 新セクション H**（丁符: H / H1-H3）:
+  - H1 Ubuntu 22.04/24.04: NodeSource Node 22（1 行）→ clone + `npm run server`（1 行）。**ルートでの `npm install` 禁止注記**（@serialport の node-gyp 失敗、サーバー稼働に不要）。
+  - H2 Raspberry Pi OS（Bookworm 64bit）: 同 NodeSource 1 行 + Caddy https 化 1 行（`:8443 → 127.0.0.1:8080`、C 節 warnbox / Setup.md A2.1 参照）。
+  - H3 ufw 開放 1 行 / systemd 自動起動のワンライナー（printf→tee→daemon-reload→enable --now）/ 検証チェックリスト 3 項目。
+  - A2 ステップから `#secH` への導線、footer・仕様表の版数を v2.38 に更新。
+- **ワンクリックコピー（両ページ共通スニペット）**: `pre.cmd` すべてに右上 `button.copybtn`（📋）を JS で付与。`navigator.clipboard`（セキュア時）→ 不可なら textarea+execCommand フォールバック。成功 ✅/失敗 ⚠️ の一時表示。landin­g-pico2.html の既存 pre.cmd（4 個）にも自動適用。
+- 検証: Chromium で両ページ読込 → pre.cmd 全 7/4 個にボタン付与・クリップボード実コピー・✅ 確認。HTML タグバランス検査済み。アプリ側は無変更のためテストスイート対象外（green 継続）。
+- 事故メモ: Python で `open('w')` 後のエンコード失敗で landing.html が 0 バイト化 → HEAD（v2.38 コミット済み）から復元。**教訓: ファイル書き込みはエンコード先行→一時ファイル→os.replace**（以後の全スクリプトで採用）。

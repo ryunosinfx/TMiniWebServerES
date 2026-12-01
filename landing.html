@@ -35,6 +35,9 @@ figure.diagram { margin:20px 0 0; background:var(--card); border:1px solid var(-
 figure.diagram pre { margin:0; color:var(--fg); font-size:.86em; line-height:1.5; }
 figure.diagram figcaption { color:var(--mut); font-size:.86em; margin-top:8px; }
 pre.cmd { background:#0a0f1a; border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow-x:auto; font-size:.88em; }
+pre.cmd { position:relative; }
+.copybtn { position:absolute; top:6px; right:6px; background:#1b2436; border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:2px 9px; cursor:pointer; font-size:.9em; }
+.copybtn:hover { border-color:var(--acc); }
 table { border-collapse:collapse; width:100%; margin-top:12px; font-size:.92em; }
 th,td { border:1px solid var(--line); padding:8px 10px; text-align:left; }
 th { background:var(--card); }
@@ -68,7 +71,7 @@ footer a { color:var(--acc); }
 	<h2><span class="tally">A</span>はじめ方は 3 ステップ</h2>
 	<div class="steps">
 		<div class="step"><b class="num">1</b><h3><span class="tally">A1</span>アプリを開く</h3><p>GitHub Pages 上の <code>img_room.html</code> をブラウザで開くだけ。インストールもアカウントも不要です。</p></div>
-		<div class="step"><b class="num">2</b><h3><span class="tally">A2</span>自宅 LAN にサーバーを起動</h3><p><b>Raspberry Pi Pico W</b> でも <b>Node.js</b> でもOK。WebSocket 中継（デフォルトポート 8080）を立ち上げるだけ。写真はどこにも上がりません。</p></div>
+		<div class="step"><b class="num">2</b><h3><span class="tally">A2</span>自宅 LAN にサーバーを起動</h3><p><a href="#secH">H 節（Ubuntu / Raspberry Pi OS の環境整備）</a> / <b>Raspberry Pi Pico W</b> でも <b>Node.js</b> でもOK。WebSocket 中継（デフォルトポート 8080）を立ち上げるだけ。写真はどこにも上がりません。</p></div>
 		<div class="step"><b class="num">3</b><h3><span class="tally">A3</span>接続を教える</h3><p>アプリの「接続設定」でサーバーアドレスを指定（QR・リンクでも伝搬）。同じ LAN の人は誰でも部屋を作って参加できます。</p></div>
 	</div>
 	<div class="cta">
@@ -114,7 +117,7 @@ npm run server        # 0.0.0.0:8080 で静的配信 + WebSocket 中継が起動
 
 	<h2><span class="tally">E</span>仕様とテスト</h2>
 	<table>
-		<tr><th>仕様書</th><td><code>docs/img_room_spec.md</code>（v2.36・追加仕様履歴込み）</td></tr>
+		<tr><th>仕様書</th><td><code>docs/img_room_spec.md</code>（v2.38・追加仕様履歴込み）</td></tr>
 		<tr><th>実装契約</th><td><code>docs/impl_contracts.md</code>（モジュール別の振る舞い）</td></tr>
 		<tr><th>回帰テスト</th><td>Playwright 11 _suite（部屋/仕様/デモ/退避/性能/縮小/10万枚/モバイル/比率/セキュリティ/バックアップ拡張）が常時 green</td></tr>
 		<tr><th>ライセンス</th><td>MIT</td></tr>
@@ -182,7 +185,75 @@ npm run server        # 0.0.0.0:8080 で静的配信 + WebSocket 中継が起動
 	</table>
 	<p>※ アプリのランディング画面（写真共有ルームの一覧画面）下部の「バックアップと復旧」にも同じ案内があります。</p>
 
-	<footer>ImageRoom v2.36 · アプリは GitHub Pages、データは自宅 LAN。 · <a href="./Setup.md">Setup</a> · <a href="./docs/img_room_spec.md">Spec</a></footer>
+	<h2 id="secH"><span class="tally">H</span>WebSocket サーバー環境整備（Ubuntu / Raspberry Pi OS）</h2>
+	<p>自宅 LAN に Node.js 版サーバー（静的配信中継 + WebSocket <code>/ws/chat/&lt;roomId&gt;</code>）を常設する手順です。Pico 2 W で建てる場合は <a href="./landing-pico2.html">専用ページ</a>、詳細・トラブルシューティングは <a href="./Setup.md">Setup.md</a> が正です。<b>各コマンド欄右上の 📋 でワンクリックコピー</b>できます。</p>
+	<div class="step"><b class="num">1</b><h3><span class="tally">H1</span>Ubuntu 22.04 / 24.04（x86_64）</h3>
+		<p>Node.js LTS（NodeSource）を入れます:</p>
+		<pre class="cmd">curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - &amp;&amp; sudo apt install -y nodejs</pre>
+		<p>サーバー起動（リポジトリを clone した場所から 1 行で）:</p>
+		<pre class="cmd">git clone https://github.com/&lt;あなたのユーザー名&gt;/TMiniWebServerES.git &amp;&amp; cd TMiniWebServerES &amp;&amp; npm run server</pre>
+		<p>💡 リポジトリ直下で <code>npm install</code> はしないでください（ルートの開発依存にハードウェアシリアル接続のビルドが含まれ、サーバー稼働には不要なうえ失敗することがあります）。<code>node -v</code> が 20 以上なら OK。</p>
+	</div>
+	<div class="step"><b class="num">2</b><h3><span class="tally">H2</span>Raspberry Pi OS（Bookworm 64bit）</h3>
+		<p>apt の nodejs は古い版が多いため、同じく NodeSource を推奨（arm64 でも同じ 1 行）:</p>
+		<pre class="cmd">curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - &amp;&amp; sudo apt install -y nodejs</pre>
+		<p>アプリと ws を <b>https（セキュアコンテキスト）</b>で配信するため、Caddy を 1 行で導入して :8443 で https 化します（C 節の警告参照）:</p>
+		<pre class="cmd">sudo apt install -y caddy &amp;&amp; caddy reverse-proxy --from :8443 --to 127.0.0.1:8080</pre>
+	</div>
+	<div class="step"><b class="num">3</b><h3><span class="tally">H3</span>ファイアウォール・自動起動・検証（Debian 系共通）</h3>
+		<pre class="cmd">sudo ufw allow 8080/tcp &amp;&amp; sudo ufw allow 8443/tcp</pre>
+		<p>clone した場所を <code>$HOME/TMiniWebServerES</code> として、再起動後も自動起動（systemd・1 行）:</p>
+		<pre class="cmd">export DIR=$HOME/TMiniWebServerES/TMiniWebServerES; printf &#x27;[Unit]\nDescription=ImageRoom relay\n[Service]\nWorkingDirectory=%s\nExecStart=/usr/bin/node ./SampleServer.js start\nRestart=always\n[Install]\nWantedBy=multi-user.target\n&#x27; &quot;$DIR&quot; | sudo tee /etc/systemd/system/imgrm.service &amp;&amp; sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now imgrm</pre>
+		<p>検証チェックリスト:</p>
+		<ol>
+			<li>サーバーのログに <code>server START port: 8080</code> が出ている</li>
+			<li>別端末で <code>curl -I http://&lt;LAN-IP&gt;:8080/img_room.html</code> が 200 を返す</li>
+			<li>ブラウザで <code>https://&lt;LAN-IP&gt;:8443/img_room.html</code> を開き、証明書を信頼設定にすれば部屋の作成・ログインができる（C 節・Setup.md A2.1）</li>
+		</ol>
+	</div>
+	<footer>ImageRoom v2.38 · アプリは GitHub Pages、データは自宅 LAN。 · <a href="./Setup.md">Setup</a> · <a href="./docs/img_room_spec.md">Spec</a></footer>
 </div>
+<script>
+// 各 pre.cmd に 📋（ワンクリックコピー）。https 以外では textarea フォールバック
+document.querySelectorAll('pre.cmd').forEach(function (p) {
+	const txt = p.innerText;
+	const b = document.createElement('button');
+	b.type = 'button';
+	b.className = 'copybtn';
+	b.textContent = '\ud83d\udccb';
+	b.setAttribute('aria-label', 'コマンドをコピー');
+	const fb = function () {
+		const ta = document.createElement('textarea');
+		ta.value = txt;
+		ta.style.position = 'fixed';
+		ta.style.opacity = '0';
+		document.body.appendChild(ta);
+		ta.select();
+		let ok = false;
+		try {
+			ok = document.execCommand('copy');
+		} catch (e) {
+			ok = false;
+		}
+		ta.remove();
+		return ok;
+	};
+	const mark = function (ok) {
+		b.textContent = ok ? '\u2705' : '\u26a0\ufe0f';
+		setTimeout(function () {
+			b.textContent = '\ud83d\udccb';
+		}, 1600);
+	};
+	b.addEventListener('click', function () {
+		if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(txt).then(function () {
+			mark(true);
+		}, function () {
+			mark(fb());
+		});
+		else mark(fb());
+	});
+	p.appendChild(b);
+});
+</script>
 </body>
 </html>
