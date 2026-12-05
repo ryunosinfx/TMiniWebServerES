@@ -649,25 +649,32 @@ export class RoomSession {
 		}
 	}
 	// 月境界タイマ（通常/同期のみ、§6.7）: 翌月 UTC 0 時+余裕 → leave + on('monthExpire')
+	// 翌月 UTC 0 時（+余裕）までの ms。getUTCMonth()+1 の 12 は Date.UTC が翌年 1 月に繰り上げる（年跨ぎ §69）
+	static msToUtcMonth(ts = Date.now()) {
+		const d = new Date(ts);
+		return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) + MONTH_MARGIN_MS - ts;
+	}
+	// setTimeout の遅延は 2^31-1ms（約24.8日）超過でラップaround 即時発火（§68 の実バグ）。
+	// 遠い間は {fire:false, ms:日次再計測}、以内で {fire:true, ms:実遅延}（§69 で検証可能化）
+	static monthPlan(nx) {
+		const TMAX = 2147483647;
+		return nx > TMAX - 60000 ? { fire: false, ms: 86400000 } : { fire: true, ms: Math.max(1000, nx) };
+	}
 	_armMonth() {
 		if (this._monthT) clearTimeout(this._monthT);
 		this._monthT = N;
 		if (this._st.mode === 'server') return; // サーバーモードは月境界免除（§6.7）
-		// v2.39 §68: setTimeout の遅延は 2^31-1ms（約24.8日）超過でオーバーフロー即時発火
-		// となる（12 月初旬のログインで「月境界です→即ログアウト」の実バグ）。
-		// 境界が遠い間は日次で再計測し、24.8 日以内になってから実タイマを張る。
-		const TMAX = 2147483647;
 		const step = () => {
-			const d = new Date(),
-				nx = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) + MONTH_MARGIN_MS - d.getTime();
+			const nx = RoomSession.msToUtcMonth();
 			this._monthNext = nx;
-			if (nx > TMAX - 60000) this._monthT = setTimeout(step, 86400000); // 日次再計測（時計変更にも追随）
+			const pl = RoomSession.monthPlan(nx);
+			if (!pl.fire) this._monthT = setTimeout(step, pl.ms); // 日次再計測（時計変更にも追随）
 			else this._monthT = setTimeout(() => {
 				this._monthT = N;
 				this._monthNext = 0;
 				this._emit('monthExpire', N);
 				this.leave('monthExpire'); // 全タブへ波及（BC off）+ roomLogin null 化（§6.7/§9.12）
-			}, Math.max(1000, nx));
+			}, pl.ms);
 		};
 		step();
 	}

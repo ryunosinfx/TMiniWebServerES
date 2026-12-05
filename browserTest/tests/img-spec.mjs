@@ -2364,6 +2364,12 @@ ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 		await new Promise(r => setTimeout(r, 3000));
 		return !!ss.state.authed; // 修正前は ~1s で leave された
 	}));
+	ck('mo69Wired', await Z2.evaluate(async () => { // 実セッションの次境界値と計画は常に安全域
+		const { RoomSession } = await import('/modules/imgroom/room_session.js');
+		const ss = window.__IRAPP.activeCtx().session;
+		const nx = ss._monthNext;
+		return Number.isFinite(nx) && nx > 0 && RoomSession.monthPlan(nx).ms <= 2147483647;
+	}));
 	// v2.39 §68: 設定画面（表示設定）からの接続情報設定
 	await Z2.click('button:has-text("表示設定")');
 	await Z2.waitForSelector('input[name="ir-wsb2"]', { timeout: 8000 });
@@ -2375,6 +2381,44 @@ ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 	await Z2.click('.ir-mclose');
 	await Z1.close();
 	await Z2.close();
+}
+{ // v2.40 §69: 月境界計算 — 年跨ぎ / うるう年 2→3 月（固定タイムスタンプで計算式を直接検証）
+	const T69 = await mk('T69');
+	await T69.goto(BASE + '/img_room.html');
+	await T69.waitForFunction(() => !!window.__IRAPP, null, { timeout: 15000 });
+	ck('mo69Year', await T69.evaluate(async () => { // 12/31 23:59:59 → 翌月=1/1（getUTCMonth()+1=12 の繰り上げ）
+		const { RoomSession } = await import('/modules/imgroom/room_session.js');
+		return RoomSession.msToUtcMonth(Date.UTC(2026, 11, 31, 23, 59, 59)) === 1000 + 5000;
+	}));
+	ck('mo69LeapFeb', await T69.evaluate(async () => { // うるう年 2/29 → 3/1、平年 2/28 → 3/1（同一計算で 12h+余裕）
+		const { RoomSession } = await import('/modules/imgroom/room_session.js');
+		const nx29 = RoomSession.msToUtcMonth(Date.UTC(2028, 1, 29, 12, 0, 0));
+		const nx28 = RoomSession.msToUtcMonth(Date.UTC(2027, 1, 28, 12, 0, 0));
+		return nx29 === 43200000 + 5000 && nx28 === 43200000 + 5000;
+	}));
+	ck('mo69Salt', await T69.evaluate(async () => { // 認証 salt（YYYYMM）も年跨ぎ/2→3 月で正しく繰り上がる
+		const { AuthChallenge } = await import('/modules/auth_challenge.js');
+		return AuthChallenge.saltNormal(Date.UTC(2026, 11, 31, 23, 59, 59)) === '202612'
+			&& AuthChallenge.saltNormal(Date.UTC(2027, 0, 1)) === '202701'
+			&& AuthChallenge.saltNormal(Date.UTC(2028, 1, 29, 23, 59, 59)) === '202802'
+			&& AuthChallenge.saltNormal(Date.UTC(2028, 2, 1)) === '202803';
+	}));
+	ck('mo69Plan', await T69.evaluate(async () => { // 距離>24.8日→日次再計測、以内→実タイマ。ms は常に安全域
+		const { RoomSession } = await import('/modules/imgroom/room_session.js');
+		for (const ts of [
+			Date.UTC(2026, 11, 31, 23, 59, 59), // 年跨ぎ直前（実タイマ）
+			Date.UTC(2026, 11, 1),              // 12/1→1/1=31日（再計測）
+			Date.UTC(2028, 0, 1),               // 1/1→2/1=31日（再計測）
+			Date.UTC(2028, 1, 29, 12),          // うるう年 2/29→3/1（実タイマ）
+			Date.UTC(2028, 2, 1),               // 3/1→4/1=31日（再計測）
+		]) {
+			const nx = RoomSession.msToUtcMonth(ts), pl = RoomSession.monthPlan(nx);
+			if (!(pl.ms >= 1000 && pl.ms <= 2147483647)) return false;
+			if (pl.fire !== (nx <= 2147483647 - 60000)) return false;
+		}
+		return true;
+	}));
+	await T69.close();
 }
 await N9.close();
 await K1.close();
