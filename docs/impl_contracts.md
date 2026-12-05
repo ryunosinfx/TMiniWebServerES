@@ -308,6 +308,7 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// v2.41 §70: css fit ビューア中央寄せ+非スクロール（.ir-imgwrap.fit flex/overflow hidden/max-height max(160px,92vh-260px)、img 同上限+margin auto）。native/zoom は従来（inspect 用スクロール可）。テスト fitCentered/fitNoScroll。
 // v2.40 §69: RoomSession.msToUtcMonth(ts)/monthPlan(nx) を静的公開（_armMonth はこれを使用）。img-spec §69: mo69Year（12/31→1/1 nx=6000）/mo69LeapFeb（2028-02-29→3/1=12h+余裕、平年と同式）/mo69Salt（202612→202701, 202802→202803）/mo69Plan（fire 境界と ms 安全域 5 点）/mo69Wired（実 _monthNext）。
 // v2.39 §68: _armMonth 段階再設定（nx>2^31-60000 は 86400000ms で再計測 step、以内で実タイマ）。session._monthNext 公開。テスト month68（>24.8日環境で 3s 後も authed）。viewCfgForm に接続設定節（ir-wsb2/適用/サイト既定、WSBASE 保存）。テスト wsCfgApply/wsCfgDefault。
 // landing §67: landing.html に H 節（H1 Ubuntu / H2 RasPiOS / H3 ufw+systemd+検証、NodeSource・Caddy・npm install 禁止の各ワンライナー、丁符 H*）。pre.cmd に copybtn 📋（clipboard→execCommand フォールバック、✅/⚠️）を JS で全自動付与（landing-pico2 も）。footer/仕様表 v2.38。書き込みは encode 先行→tmp→os.replace 運用化。

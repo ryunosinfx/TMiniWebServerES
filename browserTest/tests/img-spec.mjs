@@ -775,6 +775,17 @@ ck('zoomDefault', await B.evaluate(() => {
 }));
 ck('autoSaved', await B.evaluate(hh => window.__IRAPP.store.has(hh), h));
 await shot([B], ['B: ビューア（タイトル=ファイル名/☓右上/ゴミ箱右端/サイズ切替）'], 'img_spec_5_viewer.png');
+// v2.41 §70: fit 表示は中央寄せ・枠内でスクロールバーなし
+ck('fitCentered', await B.evaluate(() => {
+	const w = document.querySelector('.ir-imgwrap.fit'), im = w && w.querySelector('img');
+	if (!im || !im.clientWidth) return false;
+	const wr = w.getBoundingClientRect(), ir = im.getBoundingClientRect();
+	return Math.abs((ir.left + ir.right) / 2 - (wr.left + wr.right) / 2) <= 2;
+}));
+ck('fitNoScroll', await B.evaluate(() => {
+	const w = document.querySelector('.ir-imgwrap.fit');
+	return !!w && w.scrollWidth <= w.clientWidth + 1 && w.scrollHeight <= w.clientHeight + 1;
+}));
 // ネイティブ切替
 await B.click('.ir-mbx button:has-text("ネイティブ")');
 console.log('nativeDbg:', await B.evaluate(() => {

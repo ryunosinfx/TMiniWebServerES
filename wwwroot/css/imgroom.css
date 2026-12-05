@@ -365,6 +365,20 @@ body {
 	max-height: 70vh;
 	display: block;
 }
+/* v2.41 §70: fit は中央寄せ。上限をモーダルの余白（見出し・サイズ行・ボタン列等 260px 確保）で
+   クリップし、枠と同じ高さ → スクロールバーを出さない（超小型画面でも 160px は確保） */
+.ir-imgwrap.fit {
+	display: flex;
+	justify-content: center;
+	overflow: hidden;
+	max-height: max(160px, calc(92vh - 260px));
+}
+.ir-imgwrap.fit img {
+	max-width: 100%;
+	max-height: max(160px, calc(92vh - 260px));
+	display: block;
+	margin: 0 auto;
+}
 .ir-imgwrap.native img {
 	max-width: none;
 	max-height: none; /* .ir-img の 60vh 制限を上書き（ネイティブ = 実寸） */

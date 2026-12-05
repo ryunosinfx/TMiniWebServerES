@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.40
+- ステータス: ドラフト v2.41
 - 日付: 2026-11-10
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -1849,3 +1849,21 @@ APP_VER 2.39。
   - `mo69Plan`: 年跨ぎ直前/12月頭/1月頭/うるう年2月末/3月頭の 5 点で fire 判定と ms∈[1000, 2^31-1] を検証
   - `mo69Wired`: 実セッションの `_monthNext` > 0 と `monthPlan().ms` の安全域（配線保証）
 - APP_VER 2.40。
+
+
+## §70（v2.41 修正）: 画像モーダル（ビューア）の fit 表示を中央寄せ・スクロールバーなし
+
+### 要求
+- 画像選択時のモーダルで画像が左寄せ → 中央寄せに。
+- モーダルにスクロールバーが出る → 出ないサイズで表示。
+
+### 原因
+- `.ir-imgwrap.fit img` は `max-height: 70vh`、枠 `.ir-imgwrap` も `max-height: 70vh`（+境界線 2px、border-box）→ 縦長画像は常に枠内オーバーフローでスクロールバー。画像は block の左寄せ（flex 無し）。
+
+### 実装（CSS のみ）
+- `.ir-imgwrap.fit`: `display:flex; justify-content:center; overflow:hidden; max-height: max(160px, calc(92vh - 260px))` — 260px はモーダルの見出し/サイズ行/ボタン列等の余白で、`92vh`（.ir-mbx 上限）と揃え全体スクロールも防ぐ。
+- `.ir-imgwrap.fit img`: 同上限 `max-height` + `max-width:100%` + `margin:0 auto` → 枠と同一上限で収まりスクロールバー不能、中央寄せ。
+- native/zoom（実寸・倍率 inspect 用）のスクロール挙動は意図的なので不変。全画面 `.ir-fs` は既存の上書き（max-height:none 等）が優先。
+- テスト: img-spec に `fitCentered`（画像中心と枠中心の差 ≤2px）/ `fitNoScroll`（`scrollWidth/Height ≤ client+1`）追加。
+
+APP_VER 2.41。
