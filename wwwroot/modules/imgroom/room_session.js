@@ -48,6 +48,7 @@ export class RoomSession {
 		this._reauthPending = F;
 		this._hadSession = F; // 他オーナーのスナップショットでセッションを見たことがある（takeover 判定）
 		this._monthT = N;
+		this._monthNext = 0; // v2.39 §68: 次の月境界までの実ms（テスト/デバッグ可視）
 		this._wT = N; // REQ_TIMEOUT 採決タイマ（1 回だけ W 再送、§6.2）
 		this._bc = N;
 		this.ws = N;
@@ -652,13 +653,23 @@ export class RoomSession {
 		if (this._monthT) clearTimeout(this._monthT);
 		this._monthT = N;
 		if (this._st.mode === 'server') return; // サーバーモードは月境界免除（§6.7）
-		const d = new Date(),
-			nx = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) + MONTH_MARGIN_MS - d.getTime();
-		this._monthT = setTimeout(() => {
-			this._monthT = N;
-			this._emit('monthExpire', N);
-			this.leave('monthExpire'); // 全タブへ波及（BC off）+ roomLogin null 化（§6.7/§9.12）
-		}, Math.max(1000, nx));
+		// v2.39 §68: setTimeout の遅延は 2^31-1ms（約24.8日）超過でオーバーフロー即時発火
+		// となる（12 月初旬のログインで「月境界です→即ログアウト」の実バグ）。
+		// 境界が遠い間は日次で再計測し、24.8 日以内になってから実タイマを張る。
+		const TMAX = 2147483647;
+		const step = () => {
+			const d = new Date(),
+				nx = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) + MONTH_MARGIN_MS - d.getTime();
+			this._monthNext = nx;
+			if (nx > TMAX - 60000) this._monthT = setTimeout(step, 86400000); // 日次再計測（時計変更にも追随）
+			else this._monthT = setTimeout(() => {
+				this._monthT = N;
+				this._monthNext = 0;
+				this._emit('monthExpire', N);
+				this.leave('monthExpire'); // 全タブへ波及（BC off）+ roomLogin null 化（§6.7/§9.12）
+			}, Math.max(1000, nx));
+		};
+		step();
 	}
 	_delegateLogin(a) {
 		return new Promise(res => {

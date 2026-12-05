@@ -2356,6 +2356,23 @@ ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 	await Z2.click('.ir-hd button:has-text("サムネ")');
 	ck('z66ThumbGot', !!(await Z2.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return c.sheet.thumbs.size >= 1; }, null, { timeout: 45000, polling: 500 }).catch(() => null)));
 	ck('z66StillNoBody', await Z2.evaluate(() => window.__IRAPP.activeCtx().collection.mset.size === 0));
+	// v2.39 §68: 月境界タイマの setTimeout オーバーフロー回帰（翌月まで 24.8日超のとき即時発火していた）
+	ck('month68', await Z2.evaluate(async () => {
+		const ss = window.__IRAPP.activeCtx().session;
+		if (!Number.isFinite(ss._monthNext) || ss._monthNext <= 0) return false;
+		if (ss._monthNext <= 2147483647) return true; // 境界が近い月は予定通り（この検査は本来動作）
+		await new Promise(r => setTimeout(r, 3000));
+		return !!ss.state.authed; // 修正前は ~1s で leave された
+	}));
+	// v2.39 §68: 設定画面（表示設定）からの接続情報設定
+	await Z2.click('button:has-text("表示設定")');
+	await Z2.waitForSelector('input[name="ir-wsb2"]', { timeout: 8000 });
+	await Z2.fill('input[name="ir-wsb2"]', 'ws://127.0.0.1:8080');
+	await Z2.click('.ir-mdl button:has-text("適用")');
+	ck('wsCfgApply', !!(await Z2.waitForFunction(() => [...document.querySelectorAll('.ir-toast')].some(e => (e.textContent || '').includes('ws://127.0.0.1:8080')), null, { timeout: 8000, polling: 300 }).catch(() => null)));
+	await Z2.click('.ir-mdl button:has-text("サイト既定")'); // 既定へ戻して後続に影響なし
+	ck('wsCfgDefault', await Z2.evaluate(() => window.__IRAPP.cfg.WSBASE === ''));
+	await Z2.click('.ir-mclose');
 	await Z1.close();
 	await Z2.close();
 }

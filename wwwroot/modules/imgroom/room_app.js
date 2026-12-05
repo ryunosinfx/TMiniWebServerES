@@ -2815,6 +2815,38 @@ export class RoomApp {
 				if (a && a.cal) a.cal.setCols(this.cfg.LIST_COLS);
 			});
 		}
+		// v2.39 §68: 接続情報（WebSocket URL）はログイン/作成画面だけでなく設定画面からも
+		Vw.add(box, 'h4').textContent = t('ws.title');
+		Vw.add(box, 'div', { class: 'ir-mut' }).textContent = t('ws.note');
+		const winp = Vw.ipt(box, { type: 'text', name: 'ir-wsb2', placeholder: location.origin });
+		winp.value = (this.cfg && this.cfg.WSBASE) || '';
+		const wrow = Vw.div(box, { class: 'ir-row' });
+		const weff = Vw.add(wrow, 'span', { class: 'ir-mut' });
+		weff.textContent = getWsBase();
+		const wapply = v => {
+			const raw = String(v).trim();
+			if (/[\s,]/.test(raw)) {
+				Toast(t('msg.ws.multi'));
+				return;
+			}
+			if (raw && !wsNorm(raw)) {
+				Toast(t('msg.ws.bad'));
+				return;
+			}
+			const norm = raw ? wsNorm(raw) : '';
+			winp.value = norm;
+			setWsBase(norm);
+			this.cfg.WSBASE = norm;
+			AppSettings.set('WSBASE', norm).catch(e => ef(e, 'room_app.wsbaseCfg'));
+			weff.textContent = getWsBase();
+			Toast(t('msg.ws.set') + ' ' + getWsBase());
+		};
+		const wsv = Vw.btn(wrow, { class: 'ir-btn' });
+		Vw.sT(wsv, t('ws.btn.apply'));
+		Vw.click(wsv, () => wapply(winp.value));
+		const wdf = Vw.btn(wrow, { class: 'ir-btn' });
+		Vw.sT(wdf, t('ws.btn.default'));
+		Vw.click(wdf, () => wapply(''));
 	}
 
 	roomMenu() {
