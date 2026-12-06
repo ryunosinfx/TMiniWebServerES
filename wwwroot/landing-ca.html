@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ImageRoom — Caddy root.crt 受取（QR アンカー）</title>
+<!--
+  §75: tools/caddy_ca_qr.mjs が生成した「#d=<deflate+b64url>」/「#p=<b64url(PEM)>」を
+  URL アンカーとして受け取る受け取り専用ページ。 fragment（# 以降）はサーバーへ
+  送信されない — 証明書の信頼設定（公開情報のみ・秘密鍵は含まない）を QR 経由で
+  手元の端末に確実に届ける。DL は常に root.crt（PEM）。
+  復号: DecompressionStream('deflate-raw') 優先、無い端末用に minimal inflate を内蔵。
+-->
+<style>
+:root { --bg:#0d1117; --card:#161b22; --line:#30363d; --fg:#e6edf3; --mut:#9aa4b2; --acc:#58a6ff; --ok:#3fb950; --bad:#f85149; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.65 "Hiragino Sans","Noto Sans JP",system-ui,sans-serif; }
+main { max-width:760px; margin:0 auto; padding:24px 16px 48px; }
+h1 { font-size:1.35em; margin:8px 0 4px; }
+h2 { font-size:1.05em; margin:22px 0 6px; }
+.sub { color:var(--mut); font-size:.9em; }
+a { color:var(--acc); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:14px 0; }
+.ok { color:var(--ok); } .bad { color:var(--bad); }
+table { border-collapse:collapse; width:100%; font-size:.92em; }
+th,td { border:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top; }
+th { background:#11151c; }
+button { background:var(--acc); color:#04121f; border:0; border-radius:8px; padding:10px 16px; font-weight:700; cursor:pointer; }
+button[disabled] { opacity:.45; cursor:default; }
+code, pre { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+pre { background:#0a0e13; border:1px solid var(--line); border-radius:8px; padding:10px; overflow:auto; font-size:.86em; }
+.fp { word-break:break-all; font-size:.86em; color:var(--mut); }
+footer { color:var(--mut); font-size:.85em; margin-top:28px; }
+</style>
+</head>
+<body>
+<main>
+	<h1>🔐 Caddy ルート証明書（root.crt）の受取</h1>
+	<p class="sub">このページは <b>URL の # 以降（フラグメント）だけで証明書を受け取ります</b>。フラグメントはサーバーに送信されません。QR をスマホで読み取るとこのページが開き、<b>root.crt をそのままダウンロード</b>できます。設定手順の全体像: <a href="../CertTrust.html">証明書信頼ガイド</a>（<a href="../CertTrust.md">md 版</a>）</p>
+	<div id="box" class="card">読み込み中…</div>
+	<div class="card">
+		<h2>受信後にすること</h2>
+		<table>
+			<tr><th>端末</th><th>手順</th></tr>
+			<tr><td>Windows</td><td>root.crt をダブルクリック → 証明書のインストール → 「信頼されたルート証明機関」（PC 全体なら certlm.msc）</td></tr>
+			<tr><td>macOS</td><td>キーチェーンアクセスで追加 → 証明書を開く → 信頼 →「常に信頼」</td></tr>
+			<tr><td>iOS/iPadOS</td><td>root.crt をタップでプロファイル導入 → 設定 → 一般 → 情報 → 証明書信頼設定 → <b>完全信頼を有効</b></td></tr>
+			<tr><td>Android</td><td>設定 → セキュリティ → 証明書を管理 → CA 証明書をインストール</td></tr>
+			<tr><td>Firefox</td><td>設定 → プライバシーとセキュリティ → 証明書 → 検証用証明書にインポート</td></tr>
+		</table>
+	</div>
+	<div class="card">
+		<h2>QR/リンクの作り方（サーバー側・1 コマンド）</h2>
+		<pre>cd &lt;リポジトリ&gt; &amp;&amp; node tools/caddy_ca_qr.mjs
+# 既定: ~/.local/share/caddy/pki/authorities/local/root.crt を deflate+b64url にして
+# このページ（wwwroot/landing-ca.html）へのリンクを出力し、端末に QR を描画します。
+# Pages 経由で配るなら: node tools/caddy_ca_qr.mjs --base https://&lt;user&gt;.github.io/TMiniWebServerES/wwwroot/landing-ca.html</pre>
+	</div>
+	<footer>ImageRoom · root.crt 受取ページ · 証明書（公開鍵）のみを運びます。root.key / imgrm.key は絶対に載せないでください</footer>
+</main>
+<script>
+'use strict';
+// ---------- minimal raw-deflate inflate（DecompressionStream 非対応端末用フォールバック） ----------
+// puff.js 由来の正準ハフマン + LZ77。deflateRawSync の出力のみを対象（ガベージ入力では throw）。
+function inflateRaw(src) {
+	const LEN_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258],
+		LEN_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0],
+		DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577],
+		DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13],
+		CL_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+	let pos = 0,
+		bitpos = 0;
+	const bits = n => {
+		let v = 0;
+		for (let i = 0; i < n; i++) {
+			if (pos >= src.length) throw new Error('deflate: 入力不足');
+			v |= ((src[pos] >>> bitpos) & 1) << i;
+			if (++bitpos === 8) {
+				bitpos = 0;
+				pos++;
+			}
+		}
+		return v;
+	};
+	const tree = lens => { // 正準ハフマン: count/symbol + 妥当性検査
+		const n = lens.length,
+			count = new Int32Array(16);
+		let used = 0;
+		for (let i = 0; i < n; i++) {
+			count[lens[i]]++;
+			if (lens[i]) used++;
+		}
+		if (count[0] === n) throw new Error('deflate: 空ハフマン');
+		let left = 1;
+		for (let l = 1; l <= 15; l++) {
+			left <<= 1;
+			left -= count[l];
+			if (left < 0) throw new Error('deflate: ハフマン過積載');
+		}
+		if (left > 0 && used !== 1) throw new Error('deflate: ハフマン不完全');
+		const next = new Int32Array(16);
+		for (let l = 1; l < 15; l++) next[l + 1] = next[l] + count[l];
+		const sym = new Int32Array(n);
+		for (let i = 0; i < n; i++) if (lens[i]) sym[next[lens[i]]++] = i;
+		return { count, sym };
+	};
+	const decode = h => {
+		let code = 0,
+			first = 0,
+			index = 0;
+		for (let l = 1; l <= 15; l++) {
+			code |= bits(1);
+			const c = h.count[l];
+			if (code - c < first) return h.sym[index + (code - first)];
+			index += c;
+			first = (first + c) << 1;
+			code <<= 1;
+		}
+		throw new Error('deflate: 不正なコード');
+	};
+	const FL = (() => {
+		const a = new Uint8Array(288);
+		for (let i = 0; i < 144; i++) a[i] = 8;
+		for (let i = 144; i < 256; i++) a[i] = 9;
+		for (let i = 256; i < 280; i++) a[i] = 7;
+		for (let i = 280; i < 288; i++) a[i] = 8;
+		return a;
+	})(),
+	FD = new Uint8Array(30).fill(5);
+	const out = [];
+	for (;;) {
+		const last = bits(1),
+			type = bits(2);
+		if (type === 0) { // stored（バイト境界へ）
+			if (bitpos) {
+				bitpos = 0;
+				pos++;
+			}
+			const l = src[pos] | (src[pos + 1] << 8);
+			pos += 4;
+			for (let i = 0; i < l; i++) out.push(src[pos++]);
+		} else if (type === 1 || type === 2) {
+			let hl, hd;
+			if (type === 1) {
+				hl = tree(FL);
+				hd = tree(FD);
+			} else {
+				const hlit = bits(5) + 257,
+					hdist = bits(5) + 1,
+					hclen = bits(4) + 4,
+					clens = new Uint8Array(19);
+				for (let i = 0; i < hclen; i++) clens[CL_ORDER[i]] = bits(3);
+				const cl = tree(clens),
+					lens = new Uint8Array(hlit + hdist);
+				let i = 0;
+				while (i < hlit + hdist) {
+					const s = decode(cl);
+					if (s < 16) lens[i++] = s;
+					else if (s === 16) {
+						const p = lens[i - 1];
+						for (let k = 3 + bits(2); k--;) lens[i++] = p;
+					} else if (s === 17) for (let k = 3 + bits(3); k--;) lens[i++] = 0;
+					else for (let k = 11 + bits(7); k--;) lens[i++] = 0;
+				}
+				hl = tree(lens.subarray(0, hlit));
+				hd = tree(lens.subarray(hlit));
+			}
+			for (;;) {
+				let s = decode(hl);
+				if (s === 256) break;
+				if (s < 256) out.push(s);
+				else {
+					s -= 257;
+					if (s >= LEN_BASE.length) throw new Error('deflate: 不正長さ');
+					const len = LEN_BASE[s] + bits(LEN_EXTRA[s]),
+						d = decode(hd);
+					if (d >= DIST_BASE.length) throw new Error('deflate: 不正距離');
+					const dist = DIST_BASE[d] + bits(DIST_EXTRA[d]);
+					if (dist > out.length) throw new Error('deflate: 距離超過');
+					for (let k = 0; k < len; k++) out.push(out[out.length - dist]);
+				}
+			}
+		} else throw new Error('deflate: 不正ブロック種別');
+		if (last) break;
+	}
+	return Uint8Array.from(out);
+}
+// ---------- 受取 ----------
+const b64u = s => {
+	s = s.replace(/-/g, '+').replace(/_/g, '/');
+	while (s.length % 4) s += '=';
+	const bin = atob(s),
+		u8 = new Uint8Array(bin.length);
+	for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+	return u8;
+};
+const fmt = n => n.toLocaleString('ja-JP') + ' bytes',
+	esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+async function main() {
+	const box = document.getElementById('box'),
+		h = (location.hash || '').replace(/^#/, '');
+	if (!h) {
+		box.innerHTML = '<b class="ok">この URL には証明書が含まれていません</b><br>サーバー上で <code>node tools/caddy_ca_qr.mjs</code> を実行し、出力された QR（または URL）から開き直してください。';
+		return;
+	}
+	const m = /^(d|p)=(.+)$/.exec(h);
+	if (!m) {
+		box.innerHTML = '<b class="bad">この URL の形式は分かりません</b>（想定: <code>#d=&lt;base64url&gt;</code> / <code>#p=&lt;base64url&gt;</code>）';
+		return;
+	}
+	let bytes;
+	try {
+		const raw = b64u(m[2]);
+		if (m[1] === 'd') {
+			bytes = await (async () => {
+				if (typeof DecompressionStream === 'function') try {
+					const ds = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw')),
+						buf = await new Response(ds).arrayBuffer();
+					return new Uint8Array(buf);
+				} catch (e) { /* fallthrough: 内蔵 inflate */ }
+				return inflateRaw(raw); // 旧 Safari 等
+			})();
+		} else bytes = raw;
+	} catch (e) {
+		box.innerHTML = '<b class="bad">復号に失敗しました</b><br>' + esc(String(e && e.message || e)) + '<br>URL が途中で切れていませんか？（メーラー・SNS は長い URL を切ることがあります）';
+		return;
+	}
+	const pem = new TextDecoder('utf-8').decode(bytes);
+	if (!pem.startsWith('-----BEGIN CERTIFICATE-----')) {
+		box.innerHTML = '<b class="bad">証明書（PEM）として読めません</b>（先頭 40 文字）: ' + esc(pem.slice(0, 40));
+		return;
+	}
+	let fp = '';
+	if (window.crypto && crypto.subtle) {
+		const d = await crypto.subtle.digest('SHA-256', bytes);
+		fp = [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
+	}
+	box.innerHTML = '<b class="ok">✅ root.crt を受信しました</b><br>種別: Caddy ルート CA / オレオレ証明書（X.509 PEM）<br>サイズ: ' + fmt(bytes.length) +
+		'<br>SHA-256: <span class="fp">' + (fp || '（指紋は https ページでのみ計算できます）') + '</span><br><br>' +
+		'<button id="dl">⬇ root.crt をダウンロード</button>' +
+		'<p class="sub">同じ QR を読み取った他端末の指紋と一致するか確認してから、下の表のとおりに信頼設定してください。</p>';
+	document.getElementById('dl').addEventListener('click', () => {
+		const a = document.createElement('a');
+		a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/x-x509-ca-cert' }));
+		a.download = 'root.crt';
+		a.click();
+		setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+	});
+}
+main();
+window.addEventListener('hashchange', main); // 同一文書で # が変わっても再受信
+</script>
+</body>
+</html>

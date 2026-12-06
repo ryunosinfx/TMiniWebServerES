@@ -16,6 +16,18 @@ ImageRoom を LAN の https/wss で使うと、初回は**サーバーの証明�
 - TLS 版のファイル: `TMiniWebServerES/certs/imgrm.crt`（公開鍵証明書のみ配布して可。`imgrm.key` は private）
 - 配布は `scp`・USB・AirDrop など。**https 上で配ると鶏と卵になるので注意**（まず http 中継外の手段、または Caddy なら `http://<LAN-IP>:8080` の平文サーバーで配ってもよい）
 
+### QR で端末へ届ける（推奨・鶏卵問題の回避）
+
+`root.crt` の中身を deflate 圧縮 + base64url にした文字列を URL の **フラグメント（# 以降）** に載せ、その QR をこのリポジトリの [wwwroot/landing-ca.html](./wwwroot/landing-ca.html) へ向けます。フラグメントはサーバーへ送信されないので、LAN サーバーでも Pages でも同じページが使え、読み取った端末がその場で **root.crt をダウンロード** します（SHA-256 指紋表示つき・他端末と照合可）。
+
+```bash
+cd <リポジトリ> && node tools/caddy_ca_qr.mjs
+# 既定: ~/.local/share/caddy/pki/authorities/local/root.crt を探し、LAN IP の
+# http://<ip>:8080/landing-ca.html 向けリンクを出力して端末に QR を描画（jsQR 往復検証内蔵）
+# Pages 経由: --base https://<user>.github.io/TMiniWebServerES/wwwroot/landing-ca.html
+# PNG 保存: --png ca.png ／ 圧縮しない平文 mode: --plain
+```
+
 ```bash
 # 配布例（Caddy ルート CA を iPad へ）
 scp ~/.local/share/caddy/pki/authorities/local/root.crt <あなた>@<Mac>:~/Downloads/

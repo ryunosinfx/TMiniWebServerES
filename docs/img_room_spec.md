@@ -1915,3 +1915,14 @@ APP_VER 2.42。
 - **CertTrust.md（新規・正）**: Caddy internal CA（`root.crt`・`caddy trust`・環境ごとに別 CA）と SampleServerTLS のオレオレ（`imgrm.crt`・825 日）の 2 系統の信頼設定。配布（scp/鶏卵注意）・OS 別手順（Windows certlm / macOS keychain 常に信頼 / iOS 完全信頼 / Android CA インストール / Firefox 独自ストア）・openssl 確認コマンド・トラブル表 7 行（wss のみ失敗、IP 変更時再信頼、825 日上限、iCloud キーチェーン制限等）・削除/更新の心得。
 - **tools/setup_html.mjs 汎用化**: 複数対象化（既定 `Setup.md|setup.html`, `CertTrust.md|CertTrust.html`）、md 内の `*.md` リンクは同名 .html が実在すれば .html へ張替（小文字フォールバック付き）、h1 はタイトル抽出（重複出力なし）。
 - 導線: Setup.md A2.1・A2.3 → CertTrust（md/html 両張替で 3 箇所）、landing H2 ※ → CertTrust.html、CertTrust → setup.html ×2。全ページタグバランス検査済み。
+
+
+## §75（追加・ツール）: root.crt の QR フラグメント配布（caddy_ca_qr.mjs + landing-ca.html）
+
+### 要求
+- Node スクリプトで CLI 上に QR を作り、`~/.local/share/caddy/pki/authorities/local/root.crt` を deflate 圧縮 + base64url でリポジトリ内 HTML の **URL アンカー**に載せ、そのページで root.crt として DLできるようにする。
+
+### 設計
+- **tools/caddy_ca_qr.mjs**: 証明書既定パス探索（Caddy Linux/macOS → 本家 TLS 版 certs/imgrm.crt）→ PEM 検証 → X509 情報表示（node crypto）→ PEM を `deflateRawSync(9)` → `base64url` → `<base>#d=<payload>`（`--plain` で `#p=`=生 PEM b64url）。base 既定は LAN IPv4 自動検出 `http://<ip>:8080/landing-ca.html`（wwwroot 静的配信）、Pages 向けは `--base`。QR はアプリ同款 `qrcode.es.min.js` を data:URL で `QRCodeModel/QRErrorCorrectLevel/QRCodeLimitLength` を追加 export して再利用、最小 version 選択後 **jsQR でラウンドトリップ自己検証**（不一致 exit 1）。端末へは ▄▀█ 半ブロック + ANSI 固定地色で描画（狭い端末は警告）、`--png` で自前 PNG チャンク書き出し（CRC 実装）。`--crt/--base/--level/--png/--plain/--quiet`。
+- **wwwroot/landing-ca.html**（受け取りページ・単一ファイル）: `#d=|#p=` を解析 → base64url 復号 → deflate は `DecompressionStream('deflate-raw')` 優先・**内蔵 minimal inflate（puff 由来・正準ハフマン妥当性検査つき）** フォールバック → PEM 先頭検査 → SHA-256 指紋表示（secure context 時のみ）→ `a[download=root.crt]` で Blob DL。hashchange で再受信。フラグメントはサーバー非送信。md 版 CertTrust §1 に手順、Setup.md A2.1 導線。
+- e2e **browserTest/tests/img-ca.mjs**（file:// 実行・サーバー不要）14 検査: deflate 受信/指紋一致/DL 名・バイト一致、DecompressionStream 削除時内蔵 inflate 往復、`#p=` 平文、不正 payload 安全拒否、無 hash 誘導、CLI exit0 + URL + PNG→canvas ImageData→jsQR で URL 完全一致。同一文書 hash 遷移の罠は `?u=` クエリで回避（テスト側）。

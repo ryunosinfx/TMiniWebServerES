@@ -75,7 +75,7 @@ caddy reverse-proxy --from :8443 --to 127.0.0.1:8080
 ```
 
 - GitHub Pages 経由なら https が既定なので、接続先だけ `wss://<LAN-IP>:8443`（A3）にします。
-- 端末では初回に Caddy の自己証明書を信頼設定してください（http://localhost 開発は常に OK）。 手順の詳細は [CertTrust.md](./CertTrust.md)（[HTML 版](./CertTrust.html)）に別立てしました。
+- 端末では初回に Caddy の自己証明書を信頼設定してください（http://localhost 開発は常に OK）。 手順の詳細は [CertTrust.md](./CertTrust.md)（[HTML 版](./CertTrust.html)）に別立てしました。 QR 一発配布（root.crt をフラグメントで届けて [landing-ca.html](./wwwroot/landing-ca.html) で DL）は `node tools/caddy_ca_qr.mjs` — 詳細は CertTrust.md §1。
 
 ### A2.2 Caddy なしの直接 https/wss（SampleServerTLS.js・オレオレ証明書）
 

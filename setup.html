@@ -126,7 +126,7 @@ npm run server        # = TMiniWebServerES/SampleServer.js start</pre>
 # アプリ URL: https://&lt;LAN-IP&gt;:8443/img_room.html  ← 静的+ws が同一 https origin（接続設定も不要）</pre>
 <ul>
 <li>GitHub Pages 経由なら https が既定なので、接続先だけ <code>wss://&lt;LAN-IP&gt;:8443</code>（A3）にします。</li>
-<li>端末では初回に Caddy の自己証明書を信頼設定してください（http://localhost 開発は常に OK）。 手順の詳細は <a href="./CertTrust.html">CertTrust.md</a>（<a href="./CertTrust.html">HTML 版</a>）に別立てしました。</li>
+<li>端末では初回に Caddy の自己証明書を信頼設定してください（http://localhost 開発は常に OK）。 手順の詳細は <a href="./CertTrust.html">CertTrust.md</a>（<a href="./CertTrust.html">HTML 版</a>）に別立てしました。 QR 一発配布（root.crt をフラグメントで届けて <a href="./wwwroot/landing-ca.html">landing-ca.html</a> で DL）は <code>node tools/caddy_ca_qr.mjs</code> — 詳細は CertTrust.md §1。</li>
 </ul>
 <h3><span class="tally">A2</span>2 Caddy なしの直接 https/wss（SampleServerTLS.js・オレオレ証明書）</h3>
 <p>リレー本体（SampleServer.js）は無変更のまま、<strong>TLS 版を横に</strong>用意しました。起動するとオレオレ証明書を自動生成し（SAN にその機械の LAN IPv4 を全て・有効 825 日＝iOS 上限）、同じポートで https 静的配信 + wss を提供します。</p>

@@ -83,6 +83,13 @@ footer a { color:var(--acc); }
 <li>TLS 版のファイル: <code>TMiniWebServerES/certs/imgrm.crt</code>（公開鍵証明書のみ配布して可。<code>imgrm.key</code> は private）</li>
 <li>配布は <code>scp</code>・USB・AirDrop など。<strong>https 上で配ると鶏と卵になるので注意</strong>（まず http 中継外の手段、または Caddy なら <code>http://&lt;LAN-IP&gt;:8080</code> の平文サーバーで配ってもよい）</li>
 </ul>
+<h3>QR で端末へ届ける（推奨・鶏卵問題の回避）</h3>
+<p><code>root.crt</code> の中身を deflate 圧縮 + base64url にした文字列を URL の <strong>フラグメント（# 以降）</strong> に載せ、その QR をこのリポジトリの <a href="./wwwroot/landing-ca.html">wwwroot/landing-ca.html</a> へ向けます。フラグメントはサーバーへ送信されないので、LAN サーバーでも Pages でも同じページが使え、読み取った端末がその場で <strong>root.crt をダウンロード</strong> します（SHA-256 指紋表示つき・他端末と照合可）。</p>
+<pre class="cmd">cd &lt;リポジトリ&gt; &amp;&amp; node tools/caddy_ca_qr.mjs
+# 既定: ~/.local/share/caddy/pki/authorities/local/root.crt を探し、LAN IP の
+# http://&lt;ip&gt;:8080/landing-ca.html 向けリンクを出力して端末に QR を描画（jsQR 往復検証内蔵）
+# Pages 経由: --base https://&lt;user&gt;.github.io/TMiniWebServerES/wwwroot/landing-ca.html
+# PNG 保存: --png ca.png ／ 圧縮しない平文 mode: --plain</pre>
 <pre class="cmd"># 配布例（Caddy ルート CA を iPad へ）
 scp ~/.local/share/caddy/pki/authorities/local/root.crt &lt;あなた&gt;@&lt;Mac&gt;:~/Downloads/
 # 中身確認（SAN に LAN IP が入っていることを目視）
