@@ -41,7 +41,7 @@ Pages 側は静的ファイルしか配信しません。**接続先の LAN サ�
 
 ### A1. 起動
 
-前提: **Node.js 18 以上**（ESM / クラス静的フィールド使用）。ランタイム依存パッケージなし。
+前提: **[Node.js](https://nodejs.org/) 18 以上**（ESM / クラス静的フィールド使用）。ランタイム依存パッケージなし。
 
 ```bash
 git clone https://github.com/<あなたのユーザー名>/TMiniWebServerES.git
@@ -65,7 +65,7 @@ LAN 上の IP は `hostname -I` 等で確認。ファイアウォールで **808
 ImageRoom は認証（WebCrypto: SHA-256 ハッシュ・ECDSA 署名）と保存（OPFS）を**ブラウザ標準 API** で行います。これらの API は**セキュアコンテキスト（https または localhost）でのみ利用可能**です。
 
 - `http://192.168.x.x:8080` のような **LAN IP 直結の http では、アプリは警告を表示し、部屋作成・ログイン・保存は動作しません**（Chromium/Firefox/Safari 実測。ブラウザは localhost と https 以外のオリジンではこれらの API を無効化します）。
-- LAN 内ワンボックスでも https が使えます — Caddy が TLS 終端を兼ねます:
+- LAN 内ワンボックスでも https が使えます — [Caddy](https://caddyserver.com/) が TLS 終端を兼ねます:
 
 ```bash
 caddy reverse-proxy --from :8443 --to 127.0.0.1:8080
@@ -86,8 +86,29 @@ cd TMiniWebServerES && node SampleServerTLS.js 8443   # 既存 certs/ は再利�
 
 1. 各端末のブラウザで初めて `https://<LAN-IP>:8443/` を開き、「信頼しないで続行」→証明書を確認して信頼設定（または OS の証明書信頼設定に入れる）
 2. それだけで `wss://<LAN-IP>:8443/ws/chat/<roomId>` も同じ信任で通ります（https ページなのでセキュアコンテキスト条件も満たします）
-3. LAN アドレスが変わったら `--regen`（SAN 更新）。openssl が必要（Ubuntu/RasPi OS 標準）
+3. LAN アドレスが変わったら `--regen`（SAN 更新）。[OpenSSL](https://www.openssl.org/) が必要（[Ubuntu](https://ubuntu.com/)/[Raspberry Pi OS](https://www.raspberrypi.com/software/operating-systems/) 標準）
 4. アプリは **v2.42 から ws 接続先を LAN アドレスに限定**します（192.168.x / 10.x / 172.16-31.x / 169.254.x / *.local / *.lan / localhost。wss 初回失敗時はオレオレ証明書の信頼案内トーストを表示）
+
+### A2.3 サーバーの LAN IP アドレスしか分からない場合（ホスト名・CA なしでも https/wss）
+
+ブラウザが http をセキュアコンテキストとして扱うのは `localhost`（ループバック）だけの特例で、**LAN IP 直結の http は特例になりません**。サーバーの IP（例 `192.168.2.14`）しか分からない環境でも、**IP を SAN に含む自己署名証明書**なら https/wss にできます — 上で挙げた 2 とおりの実装はいずれも IP 対応済みです:
+
+- **SampleServerTLS.js**: LAN IPv4 を全て SAN に含めて自動生成するので、`https://<LAN-IP>:8443/` がそのまま通ります（A2.2）
+- **[Caddy](https://caddyserver.com/)**: `caddy reverse-proxy --from :8443 --to 127.0.0.1:8080` は IP ホスト用の証明書も internal CA 名義で発行します。信頼は Caddy ルート CA 1 本で全端末に配れます（ファイル: サーバー上の `~/.local/share/caddy/pki/authorities/local/root.crt`）
+
+**各端末での信頼設定（初回 1 度だけ）:**
+
+| 端末 | 手順 |
+|---|---|
+| Windows（Chrome / Edge） | `imgrm.crt`（TLS 版）または `root.crt`（Caddy）をダブルクリック → 証明書のインストール → 「ローカル マシン」→ 「記憶する証明書の種類」を**信頼されたルート証明機関**に指定 ※ Chrome/Edge に恒久的な「続行」ボタンはないため、この導入が必須 |
+| macOS（Safari / Chrome） | 「キーチェーンアクセス」で `imgrm.crt` を追加 → 証明書を開いて「信頼」→**常に信頼** |
+| iPadOS / iOS Safari | `imgrm.crt` を AirDrop / ファイルアプリ / `scp` で受け取り → タップでプロファイルインストール（設定 → 一般 → VPN とデバイス管理）→ 設定 → 一般 → 情報 → **証明書信頼設定**でその証明書を「完全信頼を有効」に |
+| Android Chrome | 設定 → セキュリティとプライバシー → **証明書を管理 → インストール → CA 証明書**（`imgrm.crt` を選択） |
+| Firefox（全 OS） | 設定 → プライバシーとセキュリティ → 証明書 → **検証用証明書**としてインポート。またはサイト側で「例外を追加」（Firefox はサイト単位例外が wss にも効きます） |
+
+信頼設定後は `https://<LAN-IP>:8443/img_room.html` がセキュアコンテキストになり、wss も同一 origin 接続設定不要で通ります。IP が変わった場合は証明書再生成（TLS 版: `--regen`／Caddy: 自動）と**再信頼**が必要です — LAN 側は DHCP 固定予約を推奨します。
+
+補足: LAN 内に mDNS（[avahi](https://avahi.org/)、Linux 標準／RasPi OS 既定）があれば `http://<hostname>.local` の名前解決も使えますが、**http のままではセキュアコンテキストにならない**点に注意（名前の有無と https は別問題）。アプリの LAN ゲート（§71）は IP 直結・`.local` 名いずれも許可します。
 
 ### A3. wss 終端を 1 行（Caddy の例）
 
@@ -96,13 +117,13 @@ sudo apt install caddy
 caddy reverse-proxy --from :8443 --to 127.0.0.1:8080
 ```
 
-Caddy が自己 CA の TLS 証明書を自動取得します（各端末で初回に Caddy ルート証明書を信頼）。
+[Caddy](https://caddyserver.com/) が自己 CA の TLS 証明書を自動取得します（IP ホスト用も発行可・各端末で初回に Caddy ルート証明書を信頼 → A2.3）。
 
 **中継フレーム自体はアプリ層では無暗号（LAN 前提の設計・spec §6.5）** です。wss 終端を通すとブラウザ↔サーバー間 TLS で転送秘匿も得られます。家庭 LAN を超えた見知らぬ端末が同一ネットワークに居る環境では wss 運用を推奨します。
-nginx を使う場合は `Upgrade`/`Connection` ヘッダを透過する設定で同じ ports 構成にできます
+[nginx](https://nginx.org/) を使う場合は `Upgrade`/`Connection` ヘッダを透過する設定で同じ ports 構成にできます
 （`location /ws/ { proxy_pass http://127.0.0.1:8080; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; }`）。
 
-### A4. 常時起動（systemd の例）
+### A4. 常時起動（[systemd](https://systemd.io/) の例）
 
 ```ini
 # /etc/systemd/system/imgroom.service

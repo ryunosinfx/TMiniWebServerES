@@ -1887,3 +1887,14 @@ APP_VER 2.41。
 - docs: Setup.md A2.2（TLS 版手順）と A5（LAN 限定）、landing H2 に TLS 版ワンライナー（📋 コピー対応済み）。
 
 APP_VER 2.42。
+
+
+## §72（追加・docs）: ミドルウェア公式リンクと「LAN IP のみしか分からない」セキュアコンテキスト手順
+
+### 要求
+- 手順で使用するミドルウェア名に公式サイト/配布サイトへのリンクを付ける。
+- セキュアコンテキストの説明に「サーバーの LAN IP アドレスのみ判明している場合」の手順を追記（localhost 特例では LAN 要件を満たせない）。
+
+### 実装（docs/landing のみ・アプリ無変更）
+- Setup.md: [Node.js](https://nodejs.org/) / [Caddy](https://caddyserver.com/) / [OpenSSL](https://www.openssl.org/) / [nginx](https://nginx.org/) / [systemd](https://systemd.io/) / [Ubuntu](https://ubuntu.com/) / [Raspberry Pi OS] / [avahi](https://avahi.org/) にリンク。**新 A2.3**「LAN IP のみ」: localhost がループバック特例である解説、SampleServerTLS（IP SAN 込み自動生成）と Caddy（IP ホスト(internal CA)）の 2 経路、端末別信頼手順表（Windows Chrome/Edge=システムストア導入・恒久「続行」無し / macOS キーチェーン常時信頼 / iOS プロファイル→完全信頼 / Android CA インストール / Firefox 例外）、IP 変更時 `--regen`+再信頼と DHCP 固定予約推奨、mDNS(.local) と https の独立性注記。
+- landing.html: H 節（Node.js/NodeSource/Caddy/OpenSSL/Ubuntu/Raspberry Pi OS）と C 節 warnbox・landing-pico2.html（Caddy/Node.js・warnbox）にリンクと IP 専用導線（Setup.md A2.3 参照）。タグバランス検査済み。

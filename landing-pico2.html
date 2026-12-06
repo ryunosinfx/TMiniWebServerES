@@ -74,7 +74,7 @@ footer a { color:var(--acc); }
 		<div class="step"><b class="num">2</b><h3><span class="tally">A2</span>Wi-Fi とフォルダ準備</h3><p>kaluma shell で SSID/パスワードを登録し、<code>wwwroot</code> フォルダを作る（E 節）。</p></div>
 		<div class="step"><b class="num">3</b><h3><span class="tally">A3</span>サーバーを書いて起動</h3><p>PC でビルドし、基板へ転送。IP を確認してブラウザで開く（D・F・G 節）。</p></div>
 	</div>
-	<div class="warnbox"><b>🔐 セキュアコンテキストの注意（先に読む重要事項）</b><br>ImageRoom の認証（WebCrypto）と保存（OPFS）は <b>https または localhost でしか動きません</b>。Pico が配信する <code>http://&lt;pico-ip&gt;:8080</code> 直結では、アプリが警告を表示し<b>部屋作成・ログインが動作しません</b>（Pico 単体では TLS を終端できません）。実運用には LAN 内の別マシン（PC/NAS/Raspberry Pi 等）に https リバースプロキシを置いて、Pico をその裏に噛ませます:<pre class="cmd">caddy reverse-proxy --from :8443 --to &lt;pico-ip&gt;:8080
+	<div class="warnbox"><b>🔐 セキュアコンテキストの注意（先に読む重要事項）</b><br>ImageRoom の認証（WebCrypto）と保存（OPFS）は <b>https（証明書信頼設定で LAN IP 直結でも可 → <a href="./Setup.md">Setup.md A2.3</a>）または localhost でしか動きません</b>。Pico が配信する <code>http://&lt;pico-ip&gt;:8080</code> 直結では、アプリが警告を表示し<b>部屋作成・ログインが動作しません</b>（Pico 単体では TLS を終端できません）。実運用には LAN 内の別マシン（PC/NAS/Raspberry Pi 等）に <a href="https://caddyserver.com/">Caddy</a> 等の https リバースプロキシを置いて、Pico をその裏に噛ませます:<pre class="cmd">caddy reverse-proxy --from :8443 --to &lt;pico-ip&gt;:8080
 # 各端末からは https://&lt;proxy-ip&gt;:8443/img_room.html を開く（静的配信中継ともろもりがプロキシ経由）</pre>こうすれば https（＝セキュアコンテキスト）と <code>wss</code> が同時に成り立ち、接続設定も不要（同一 origin）になります。Node.js 版（<a href="./landing.html">landing.html</a> / Setup.md）ではこの工程が A2.1・A3 に対応します。</div>
 
 	<h2><span class="tally">B</span>用意するもの</h2>
@@ -82,7 +82,7 @@ footer a { color:var(--acc); }
 		<tr><th class="w30">item</th><th>要点</th></tr>
 		<tr><td><b>Raspberry Pi Pico 2 W 基板</b></td><td>RP2350 + 2.4GHz Wi-Fi。Pico W（RP2040）でも手順は同じ（uf2 は Pico W 用を選ぶ）</td></tr>
 		<tr><td><b>USB ケーブル（USB-C）</b></td><td>フラッシュ・給電用。電源は PC の USB でも USB 電源（5V 2 個程度）でも OK</td></tr>
-		<tr><td><b>書き込み用 PC</b></td><td>Node.js 18 以上 + Ubuntu 等の Debian 系推奨（<code>build-essential</code> が入る環境。他 OS は読み替え）</td></tr>
+		<tr><td><b>書き込み用 PC</b></td><td><a href="https://nodejs.org/">Node.js</a> 18 以上 + Ubuntu 等の Debian 系推奨（<code>build-essential</code> が入る環境。他 OS は読み替え）</td></tr>
 		<tr><td><b>Wi-Fi（2.4GHz・WPA2）</b></td><td>SSID とパスワードを手元に用意。5GHz にはつながりません</td></tr>
 	</table>
 
