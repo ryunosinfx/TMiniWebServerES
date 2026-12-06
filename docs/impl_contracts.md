@@ -308,6 +308,7 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// §74 docs: CertTrust.md 新規（Caddy root.crt/オレオレ imgrm.crt の端末別信頼手順・トラブル表）→ tools/setup_html.mjs 汎用化（TARGETS 既定 2 対象、md→html リンク張替+h1 標題化）。Setup.md(3)/landing(1)→CertTrust.html、CertTrust.html→setup.html(2)。バランス検査済。
 // §73 追補: landing.html から Setup.md 参照を全廃し setup.html へ（7 箇所・A2.1/A2.2〜A2.3 見出し参照も setup.html 表記。Setup.md 自体の正は不変、pico2/footer の Setup.md 導線は維持）。
 // §73 docs: tools/setup_html.mjs 新規（Setup.md→setup.html 自動生成、mini md 変換+landing style 流用+pre.cmd 📋、丁符 18・表 4・cmd 10）。landing C 節図を ASCII→CSS .flow/.fnode/.farrow 化（900/390px DOM 計測 OK、box-art 0）。相互導線 Setup.md 先頭/landing/pico2。
 // §72 docs: Setup.md にミドルウェア公式リンク（Node.js/Caddy/OpenSSL/nginx/systemd/Ubuntu/RasPiOS/avahi）と A2.3「LAN IP のみ」IP SAN 証明書信頼手順（端末別表・--regen 注意）。landing/pico2 の H 節・warnbox にもリンク+A2.3 導線。アプリ無変更。

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ImageRoom セットアップガイド</title>
+<title>ImageRoom セットアップガイド（ImageRoom）</title>
 <style>
 :root { --bg:#0e1320; --fg:#eef2f9; --mut:#9fb0c8; --card:#171f31; --line:#26324b; --acc:#4a9eff; --acc2:#6fb4ff; --ok:#39c46f; }
 * { box-sizing: border-box; }
@@ -70,7 +70,6 @@ footer a { color:var(--acc); }
 <body>
 	<h1>ImageRoom セットアップガイド</h1>
 	<p class="sub"><a href="./landing.html">← ランディングへ</a> · 正（ソース）は <a href="./Setup.md">Setup.md</a>。この HTML 版は <code>node tools/setup_html.mjs</code> で自動生成（各コマンド欄右上 📋 でコピー可）</p>
-<h1>ImageRoom セットアップガイド</h1>
 <div class="warnbox">📄 閲覧用 HTML 版（ワンクリックコピー付き・自動生成）: <a href="./setup.html">setup.html</a> — 正はこのファイルです。変更後は <code>node tools/setup_html.mjs</code> で再生成</div>
 <p><strong>前提（コンセプト）</strong>: アプリ本体（HTML/JS）は <strong>GitHub Pages の静的配信</strong>で公開します。</p>
 <p>あなたが自宅に用意するのは <strong>WebSocket 中継サーバー 1 台だけ</strong> —</p>
@@ -81,7 +80,7 @@ footer a { color:var(--acc); }
    │  ②ws(s)://あなたのLANサーバー:8080/ws/chat/&lt;部屋ID&gt;  ← 中継のみ
    ▼
 自宅 LAN サーバー（Node.js 版 または Pico W 版）</pre>
-<div class="warnbox">仕様の全体像: <a href="docs/img_room_spec.md">docs/img_room_spec.md</a>（v2.30）<br>新規利用者の紹介ページ: <a href="landing.html">landing.html</a><br>Pico 2 W のセットアップ案内（紹介調）: <a href="landing-pico2.html">landing-pico2.html</a> — 詳細手順は本書 B 節が正</div>
+<div class="warnbox">仕様の全体像: <a href="docs/img_room_spec.md">docs/img_room_spec.md</a>（v2.30）<br>新規利用者の紹介ページ: <a href="./landing.html">landing.html</a><br>Pico 2 W のセットアップ案内（紹介調）: <a href="./landing-pico2.html">landing-pico2.html</a> — 詳細手順は本書 B 節が正</div>
 <hr>
 <h2><span class="tally">0</span>アプリ本体を GitHub Pages に公開（共通・1 回だけ）</h2>
 <ol>
@@ -127,7 +126,7 @@ npm run server        # = TMiniWebServerES/SampleServer.js start</pre>
 # アプリ URL: https://&lt;LAN-IP&gt;:8443/img_room.html  ← 静的+ws が同一 https origin（接続設定も不要）</pre>
 <ul>
 <li>GitHub Pages 経由なら https が既定なので、接続先だけ <code>wss://&lt;LAN-IP&gt;:8443</code>（A3）にします。</li>
-<li>端末では初回に Caddy の自己証明書を信頼設定してください（http://localhost 開発は常に OK）。</li>
+<li>端末では初回に Caddy の自己証明書を信頼設定してください（http://localhost 開発は常に OK）。 手順の詳細は <a href="./CertTrust.html">CertTrust.md</a>（<a href="./CertTrust.html">HTML 版</a>）に別立てしました。</li>
 </ul>
 <h3><span class="tally">A2</span>2 Caddy なしの直接 https/wss（SampleServerTLS.js・オレオレ証明書）</h3>
 <p>リレー本体（SampleServer.js）は無変更のまま、<strong>TLS 版を横に</strong>用意しました。起動するとオレオレ証明書を自動生成し（SAN にその機械の LAN IPv4 を全て・有効 825 日＝iOS 上限）、同じポートで https 静的配信 + wss を提供します。</p>
@@ -145,7 +144,7 @@ npm run server        # = TMiniWebServerES/SampleServer.js start</pre>
 <li><strong>SampleServerTLS.js</strong>: LAN IPv4 を全て SAN に含めて自動生成するので、<code>https://&lt;LAN-IP&gt;:8443/</code> がそのまま通ります（A2.2）</li>
 <li><strong><a href="https://caddyserver.com/">Caddy</a></strong>: <code>caddy reverse-proxy --from :8443 --to 127.0.0.1:8080</code> は IP ホスト用の証明書も internal CA 名義で発行します。信頼は Caddy ルート CA 1 本で全端末に配れます（ファイル: サーバー上の <code>~/.local/share/caddy/pki/authorities/local/root.crt</code>）</li>
 </ul>
-<p><strong>各端末での信頼設定（初回 1 度だけ）:</strong></p>
+<p><strong>各端末での信頼設定（初回 1 度だけ）:</strong>（詳細版は <a href="./CertTrust.html">CertTrust.md</a>）</p>
 <table>
 <tr><th>端末</th><th>手順</th></tr>
 <tr><td>Windows（Chrome / Edge）</td><td><code>imgrm.crt</code>（TLS 版）または <code>root.crt</code>（Caddy）をダブルクリック → 証明書のインストール → 「ローカル マシン」→ 「記憶する証明書の種類」を<strong>信頼されたルート証明機関</strong>に指定 ※ Chrome/Edge に恒久的な「続行」ボタンはないため、この導入が必須</td></tr>
@@ -187,7 +186,7 @@ WantedBy=multi-user.target</pre>
 <li>リンク配布でも伝わります: <code>#部屋名:b64url(wsアドレス)</code> 形式（§42）。</li>
 <li><strong>サイト既定</strong>ボタンは「アプリと同じ origin（http://…:8080 配置時の同一 origin）」に戻ります。</li>
 <li>部屋パスワードの認証ソルトは<strong>月次で自動切替</strong>（月末をまたいだセッションは再ログインになります）。</li>
-<li>データの保存エリア（OPFS / IndexedDB / localStorage / sessionStorage）と<strong>確実な消し方</strong>の一覧は <a href="landing.html">landing.html</a> の「保存エリアと消し方」節にあります。</li>
+<li>データの保存エリア（OPFS / IndexedDB / localStorage / sessionStorage）と<strong>確実な消し方</strong>の一覧は <a href="./landing.html">landing.html</a> の「保存エリアと消し方」節にあります。</li>
 </ul>
 <hr>
 <h2><span class="tally">B</span>Raspberry Pi Pico W 版（基板 1 枚で完結）</h2>
@@ -250,7 +249,7 @@ sudo npm run wwwload       # wwwroot 配下（約 680KB・46 ファイル）を�
 <p>ブラウザ拡張 <strong>imgroomCompanion</strong>（Native Messaging + Node ホスト）で、ログイン不要・</p>
 <p>停止しない bulkDl ランタイムが部屋全体を毎日定時に差分取得・7 世代バックアップします。</p>
 <p>手順: <a href="browserExtention/imgroomCompanion/README.md">browserExtention/imgroomCompanion/README.md</a></p>
-	<footer>ImageRoom · セットアップガイド（HTML 版・自動生成）</footer>
+	<footer>ImageRoom · ImageRoom セットアップガイド（HTML 版・自動生成）</footer>
 <script>
 // 各 pre.cmd に 📋（ワンクリックコピー）。https 以外では textarea フォールバック
 document.querySelectorAll('pre.cmd').forEach(function (p) {

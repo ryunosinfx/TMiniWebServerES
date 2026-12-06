@@ -75,7 +75,7 @@ caddy reverse-proxy --from :8443 --to 127.0.0.1:8080
 ```
 
 - GitHub Pages 経由なら https が既定なので、接続先だけ `wss://<LAN-IP>:8443`（A3）にします。
-- 端末では初回に Caddy の自己証明書を信頼設定してください（http://localhost 開発は常に OK）。
+- 端末では初回に Caddy の自己証明書を信頼設定してください（http://localhost 開発は常に OK）。 手順の詳細は [CertTrust.md](./CertTrust.md)（[HTML 版](./CertTrust.html)）に別立てしました。
 
 ### A2.2 Caddy なしの直接 https/wss（SampleServerTLS.js・オレオレ証明書）
 
@@ -98,7 +98,7 @@ cd TMiniWebServerES && node SampleServerTLS.js 8443   # 既存 certs/ は再利�
 - **SampleServerTLS.js**: LAN IPv4 を全て SAN に含めて自動生成するので、`https://<LAN-IP>:8443/` がそのまま通ります（A2.2）
 - **[Caddy](https://caddyserver.com/)**: `caddy reverse-proxy --from :8443 --to 127.0.0.1:8080` は IP ホスト用の証明書も internal CA 名義で発行します。信頼は Caddy ルート CA 1 本で全端末に配れます（ファイル: サーバー上の `~/.local/share/caddy/pki/authorities/local/root.crt`）
 
-**各端末での信頼設定（初回 1 度だけ）:**
+**各端末での信頼設定（初回 1 度だけ）:**（詳細版は [CertTrust.md](./CertTrust.md)）
 
 | 端末 | 手順 |
 |---|---|

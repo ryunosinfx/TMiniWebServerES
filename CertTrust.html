@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ImageRoom — Caddy / オレオレ証明書の信頼設定ガイド（ImageRoom）</title>
+<style>
+:root { --bg:#0e1320; --fg:#eef2f9; --mut:#9fb0c8; --card:#171f31; --line:#26324b; --acc:#4a9eff; --acc2:#6fb4ff; --ok:#39c46f; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif; line-height:1.65; }
+.wrap { max-width:980px; margin:0 auto; padding:0 20px 64px; }
+header.hero { padding:72px 20px 48px; text-align:center; background:radial-gradient(1000px 420px at 50% -80px, #1d2c4d 0%, var(--bg) 70%); }
+.hero .logo { font-size:2.6em; font-weight:800; letter-spacing:.02em; }
+.hero .logo em { font-style:normal; color:var(--acc); }
+.hero p.sub { color:var(--mut); max-width:720px; margin:14px auto 0; font-size:1.05em; }
+.badge { display:inline-block; margin-top:18px; padding:4px 14px; border:1px solid var(--line); border-radius:999px; color:var(--ok); font-size:.9em; }
+.steps { display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); margin:34px 0 8px; }
+.step { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; }
+.step b.num { display:inline-block; width:26px; height:26px; line-height:26px; text-align:center; border-radius:50%; background:var(--acc); color:#fff; margin-right:8px; }
+.step h3 { margin:6px 0 6px; font-size:1.06em; }
+.step p { margin:0; color:var(--mut); font-size:.94em; }
+.cta { text-align:center; margin:30px 0 10px; }
+.cta a { display:inline-block; margin:6px 8px; padding:13px 28px; border-radius:10px; text-decoration:none; font-weight:700; font-size:1.05em; }
+.cta a.main { background:var(--acc); color:#fff; }
+.cta a.main:hover { background:var(--acc2); }
+.cta a.sub { border:1px solid var(--line); color:var(--fg); }
+h2 { margin:52px 0 12px; font-size:1.45em; border-bottom:1px solid var(--line); padding-bottom:8px; }
+.grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
+.card h4 { margin:0 0 6px; font-size:1.02em; }
+.card p { margin:0; color:var(--mut); font-size:.92em; }
+figure.diagram { margin:20px 0 0; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; overflow-x:auto; }
+figure.diagram pre { margin:0; color:var(--fg); font-size:.86em; line-height:1.5; }
+figure.diagram figcaption { color:var(--mut); font-size:.86em; margin-top:8px; }
+.flow { display:flex; align-items:stretch; gap:10px; flex-wrap:wrap; padding:6px 2px; }
+.fnode { flex:1 1 190px; border:1.5px solid var(--acc); border-radius:10px; padding:10px 12px; display:flex; flex-direction:column; gap:4px; }
+.fnode b { font-size:.95em; }
+.fnode span { color:var(--mut); font-size:.85em; }
+.fnode .fsub { font-size:.8em; }
+.fnode.fold { flex:1 1 120px; border-style:dashed; }
+.farrow { flex:1.6 1 220px; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:3px; text-align:center; }
+.farrow .fh { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.82em; color:var(--acc); word-break:break-all; }
+.farrow .fsym { font-size:1.35em; line-height:1; }
+.farrow span { color:var(--mut); font-size:.8em; }
+pre.cmd { background:#0a0f1a; border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow-x:auto; font-size:.88em; }
+pre.cmd { position:relative; }
+.copybtn { position:absolute; top:6px; right:6px; background:#1b2436; border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:2px 9px; cursor:pointer; font-size:.9em; }
+.copybtn:hover { border-color:var(--acc); }
+table { border-collapse:collapse; width:100%; margin-top:12px; font-size:.92em; }
+th,td { border:1px solid var(--line); padding:8px 10px; text-align:left; }
+th { background:var(--card); }
+.note { color:var(--mut); font-size:.9em; margin-top:10px; }
+details.st { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin:14px 0 0; }
+details.st > summary { cursor:pointer; font-weight:700; }
+details.st p { color:var(--mut); font-size:.93em; }
+table.st td code { background:#0a0f1a; border:1px solid var(--line); border-radius:4px; padding:1px 5px; font-size:.9em; }
+table.st td code { overflow-wrap:anywhere; word-break:break-word; }
+table.st { table-layout:auto; }
+table.st td { min-width:0; }
+@media (max-width:640px) { table.st, table.st thead, table.st tbody, table.st tr, table.st td, table.st th { display:block; width:auto; max-width:100%; } table.st tr { margin-bottom:10px; border:1px solid var(--line); border-radius:8px; padding:6px; } table.st td { border:0; border-bottom:1px dashed var(--line); } table.st td:last-child { border-bottom:0; } table.st th.w30 { width:auto; } }
+th.w30 { width:30%; }
+footer { margin-top:56px; text-align:center; color:var(--mut); font-size:.88em; border-top:1px solid var(--line); padding-top:18px; }
+footer a { color:var(--acc); }
+.tally { display:inline-block; min-width:1.9em; text-align:center; background:var(--acc); color:#fff; border-radius:6px; padding:1px 7px; margin-right:8px; font-size:.72em; font-weight:700; vertical-align:2px; letter-spacing:.04em; }
+.supnote { margin:18px auto 0; text-align:center; color:var(--mut); font-size:.95em; }
+.supnote b { color:var(--fg); }
+.warnbox { background:#3a1220; border:1px solid #ff7b7b; color:#ffdada; border-radius:12px; padding:12px 16px; margin:16px 0 0; font-size:.95em; }
+</style>
+</head>
+<body>
+	<h1>ImageRoom — Caddy / オレオレ証明書の信頼設定ガイド</h1>
+	<p class="sub"><a href="./landing.html">← ランディングへ</a> · 正（ソース）は <a href="./CertTrust.md">CertTrust.md</a>。この HTML 版は <code>node tools/setup_html.mjs</code> で自動生成（各コマンド欄右上 📋 でコピー可）</p>
+<div class="warnbox">📄 閲覧用 HTML 版（自動生成）: <a href="./CertTrust.html">CertTrust.html</a> — 正はこのファイルです。変更後は <code>node tools/setup_html.mjs</code> で再生成<br>関連: <a href="./setup.html">Setup.md</a>（A2.1〜A2.3） · <a href="./landing.html">landing.html</a></div>
+<p>ImageRoom を LAN の https/wss で使うと、初回は<strong>サーバーの証明書が「信頼できない」と表示されて開けません</strong>。これはエラーではなく正常な動作です — このガイドでは <a href="https://caddyserver.com/">Caddy</a> の自己 CA と、同梱 TLS 版（<code>SampleServerTLS.js</code>）の<strong>オレオレ証明書</strong>を各端末で一度だけ信頼に通す手順をまとめます。</p>
+<h2><span class="tally">1</span>証明書は 2 通り、信頼の形も 2 通り</h2>
+<table>
+<tr><th>サーバー構成</th><th>証明書の正体</th><th>信頼するのは</th></tr>
+<tr><td><a href="https://caddyserver.com/">Caddy</a> リバースプロキシ（Setup.md A2.1/A3）</td><td>Caddy が自動生成する <strong>internal CA 署名的証明書</strong>（IP ホスト用も発行可）</td><td>Caddy <strong>ルート CA 1 本</strong>（<code>root.crt</code>）。以後 Caddy が出す証明書はすべて無設定で通る</td></tr>
+<tr><td><code>SampleServerTLS.js</code>（Setup.md A2.2）</td><td><strong>オレオレ（自己署名）証明書</strong>。SAN にその機械の LAN IPv4 全て・有効 825 日（iOS 上限）</td><td>サーバー 1 台につき<strong>その証明書 1 本</strong>（<code>imgrm.crt</code>）</td></tr>
+</table>
+<ul>
+<li>Caddy の CA ファイル（Linux 既定）: <code>~/.local/share/caddy/pki/authorities/local/root.crt</code>（同期用 <code>root.key</code> は<strong>サーバーから絶対持ち出さない</strong>）</li>
+<li>TLS 版のファイル: <code>TMiniWebServerES/certs/imgrm.crt</code>（公開鍵証明書のみ配布して可。<code>imgrm.key</code> は private）</li>
+<li>配布は <code>scp</code>・USB・AirDrop など。<strong>https 上で配ると鶏と卵になるので注意</strong>（まず http 中継外の手段、または Caddy なら <code>http://&lt;LAN-IP&gt;:8080</code> の平文サーバーで配ってもよい）</li>
+</ul>
+<pre class="cmd"># 配布例（Caddy ルート CA を iPad へ）
+scp ~/.local/share/caddy/pki/authorities/local/root.crt &lt;あなた&gt;@&lt;Mac&gt;:~/Downloads/
+# 中身確認（SAN に LAN IP が入っていることを目視）
+openssl x509 -in root.crt -noout -subject -enddate -ext subjectAltName</pre>
+<h2><span class="tally">2</span>端末別の信頼設定</h2>
+<h3><span class="tally">2</span>1 Windows 10/11（Chrome / Edge）</h3>
+<pre class="cmd">certmgr.msc   # ユーザーストア。全端末共通にするなら certlm.msc（ローカルマシン）を推奨</pre>
+<ol>
+<li><code>root.crt</code> / <code>imgrm.crt</code> をダブルクリック → <strong>証明書のインストール</strong></li>
+<li>「証明書を格納するストアを選択する」→ <strong>信頼されたルート証明機関</strong>（一覧になければ「参照」で選択）</li>
+<li>完了後ブラウザ再起動 → <code>https://&lt;LAN-IP&gt;:8443/</code> の南京ロックが正常になる</li>
+<li>Chrome / Edge には<strong>恒久的な「続行」ボタンがありません</strong>。この導入が必須です（一時的例外は WebSocket まで通らないことがあります）</li>
+</ol>
+<h3><span class="tally">2</span>2 macOS（Safari / Chrome）</h3>
+<ol>
+<li><code>open root.crt</code> →「キーチェーンアクセス」に登録</li>
+<li>キーチェーンアクセスで証明書を検索 → 二重クリック → <strong>信頼</strong>を展開 → <strong>この証明書を使用する時: 常に信頼</strong></li>
+<li>Safari / Chrome とも同じシステム信頼を参照します</li>
+</ol>
+<h3><span class="tally">2</span>3 iPadOS / iOS（Safari）</h3>
+<ol>
+<li><code>root.crt</code> / <code>imgrm.crt</code> を AirDrop・ファイルアプリ・メール添付などで受け取り、<strong>タップしてインストール</strong>（設定 → 一般 → VPN とデバイス管理 にプロファイル出現 → インストール）</li>
+<li><strong>設定 → 一般 → 情報 → 証明書信頼設定</strong> → 該当証明書の「<strong>完全信頼を有効にする</strong>」を ON（ここを忘れると https は開けません）</li>
+<li>有効期間 825 日超の証明書は iOS が信頼しないため、TLS 版は 825 日で生成しています</li>
+</ol>
+<h3><span class="tally">2</span>4 Android（Chrome）</h3>
+<ol>
+<li>設定 → セキュリティとプライバシー → <strong>証明書を管理 → 信頼できる認証局を追加（インストール）</strong> → <code>root.crt</code> / <code>imgrm.crt</code> 選択</li>
+<li>「ユーザーがインストールした認証局」扱いになるアプリがあります（Chrome は OK。一部のアプリはシステム CA のみ参照）</li>
+<li>削除は同じメニューの「ユーザーの認証局を表示」から</li>
+</ol>
+<h3><span class="tally">2</span>5 Firefox（全 OS・ストア独自ストア）</h3>
+<ul>
+<li>Firefox は OS とは<strong>別の証明書ストア</strong>を持ちます: 設定 → プライバシーとセキュリティ → 証明書 → <strong>検証用証明書</strong>タブで <code>root.crt</code> / <code>imgrm.crt</code> をインポート（「この CA が Web サイトを特定するために使用できる」にチェック）</li>
+<li>一時回避: サイトの「例外を追加」。Firefox はサイト単位例外が<strong>同一 host:port の wss にも効きます</strong>（Chrome ではこの方法では wss が通らないことがあります）</li>
+</ul>
+<h2><span class="tally">3</span>効いているかの確認</h2>
+<pre class="cmd"># サーバー側: SAN に LAN IP が入っているか
+openssl x509 -in certs/imgrm.crt -noout -ext subjectAltName   # TLS 版
+# 端末側: 証明書エラーなしで 200 が返るか（curl は OS とは別の CA 束を使うので端末信頼とは別検証）
+curl -vI https://&lt;LAN-IP&gt;:8443/img_room.html</pre>
+<ul>
+<li>ブラウザで <code>https://&lt;LAN-IP&gt;:8443/img_room.html</code> が<strong>警告なしに開ける</strong>こと</li>
+<li>開発者ツール Console に <code>WebSocket connection to 'wss://…' failed: …ERR_CERT…</code> が出ないこと（出続ける場合 → 下のトラブル表）</li>
+</ul>
+<h2><span class="tally">4</span>トラブル表</h2>
+<table>
+<tr><th>症状</th><th>原因</th><th>対処</th></tr>
+<tr><td><code>NET::ERR_CERT_AUTHORITY_INVALID</code> が消えない</td><td>信頼導入ストア違い（ユーザー vs システム / Firefox 独自）</td><td>2.1 は <code>certlm.msc</code>（ローカルマシン）で再導入、Firefox は 2.5</td></tr>
+<tr><td>https は開けるのに <strong>wss だけ失敗</strong></td><td>一時例外では ws が通らないブラウザがある／SAN に IP が無い</td><td>恒久信頼へ変更。<code>--regen</code>（TLS 版）や Caddy 再起動で SAN 更新後、<strong>再信頼</strong></td></tr>
+<tr><td>iOS で証明書タップ後に何も開けない</td><td>「証明書信頼設定」の完全信頼 ON 忘れ</td><td>2.3 の 2 を実行</td></tr>
+<tr><td>LAN IP 変更後すべて赤表示</td><td>証明書 SAN と実際の IP が不一致</td><td>TLS 版: <code>node SampleServerTLS.js 8443 --regen</code>。Caddy: 自動再発行。いずれも<strong>端末の再信頼</strong>が必要。DHCP 固定予約推奨</td></tr>
+<tr><td>「有効期間が長すぎる」等で iOS が拒否</td><td>825 日超の証明書</td><td>TLS 版は 825 日生成。自作時は <code>openssl req -x509 ... -days 825</code></td></tr>
+<tr><td>別の Caddy 環境（NAS など）でも赤</td><td>ルート CA は環境ごとに別物</td><td>環境ごとに <code>root.crt</code> を信頼</td></tr>
+<tr><td>macOS 「常に信頼」が選べない</td><td>iCloud キーチェーン同期の制限</td><td><code>sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain &lt;crt&gt;</code></td></tr>
+</table>
+<h2><span class="tally">5</span>削除・更新の心得</h2>
+<ul>
+<li>端末の信頼設定は<strong>残ったままサーバーが消えても無害</strong>です（CA/証明書を消す则是 端末側の削除メニューから）</li>
+<li>秘密鍵（<code>root.key</code> / <code>imgrm.key</code>）はサーバー内にのみ保持。<code>certs/</code> ごとバックアップすれば再構築時に同じ信任が続きます</li>
+<li>組織的な正規 CA は不要です — ImageRoom の設計（spec §6.5/§71）は LAN 内信頼を前提とし、認証（パスワード seed・ECDSA クレーム）は証明書とは独立に効いています</li>
+</ul>
+<hr>
+<p><a href="https://www.openssl.org/">OpenSSL</a> コマンドを含む手順の全体像は <a href="./setup.html">Setup.md</a>（A2.1〜A2.3）を参照してください。</p>
+	<footer>ImageRoom · ImageRoom — Caddy / オレオレ証明書の信頼設定ガイド（HTML 版・自動生成）</footer>
+<script>
+// 各 pre.cmd に 📋（ワンクリックコピー）。https 以外では textarea フォールバック
+document.querySelectorAll('pre.cmd').forEach(function (p) {
+	const txt = p.innerText;
+	const b = document.createElement('button');
+	b.type = 'button';
+	b.className = 'copybtn';
+	b.textContent = '\ud83d\udccb';
+	b.setAttribute('aria-label', 'ブロックをコピー');
+	const fb = function () {
+		const ta = document.createElement('textarea');
+		ta.value = txt;
+		ta.style.position = 'fixed';
+		ta.style.opacity = '0';
+		document.body.appendChild(ta);
+		ta.select();
+		let ok = false;
+		try {
+			ok = document.execCommand('copy');
+		} catch (e) {
+			ok = false;
+		}
+		ta.remove();
+		return ok;
+	};
+	const mark = function (ok) {
+		b.textContent = ok ? '\u2705' : '\u26a0\ufe0f';
+		setTimeout(function () {
+			b.textContent = '\ud83d\udccb';
+		}, 1600);
+	};
+	b.addEventListener('click', function () {
+		if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(txt).then(function () {
+			mark(true);
+		}, function () {
+			mark(fb());
+		});
+		else mark(fb());
+	});
+	p.appendChild(b);
+});
+</script>
+</body>
+</html>

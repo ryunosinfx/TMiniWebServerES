@@ -1908,3 +1908,10 @@ APP_VER 2.42。
 ### 実装
 - **tools/setup_html.mjs（新規）**: `Setup.md → setup.html` 自動生成。mini Markdown 変換（見出し丁符化 A2.1 等、表、fence→bash/ini は `pre.cmd`（📋 コピー JS 付き）、引用→warnbox、リスト、hr、相対/絶対リンク、bold/code）。style は landing.html の `<style>` を流用して見た目同期。正は Setup.md のまま（変更後 `node tools/setup_html.mjs`）。Setup.md 先頭・landing サブナビ・pico2 footer に相互導線。
 - **landing C 節の図**: フォント依存の box-drawing ASCII（全角＋曖昧幅で崩れる）を廃し、**CSS flex の `.flow/.fnode/.farrow`** markup に置換（PC 900px/スマホ 390px でノード可視・中央箭头・box-art 残存 0 を DOM 計測で確認）。figcaption は維持。pico2 の 1 行図は元々崩れないため維持。
+
+
+## §74（追加・docs）: 証明書信頼設定ガイドの別立て（CertTrust.md / CertTrust.html）
+
+- **CertTrust.md（新規・正）**: Caddy internal CA（`root.crt`・`caddy trust`・環境ごとに別 CA）と SampleServerTLS のオレオレ（`imgrm.crt`・825 日）の 2 系統の信頼設定。配布（scp/鶏卵注意）・OS 別手順（Windows certlm / macOS keychain 常に信頼 / iOS 完全信頼 / Android CA インストール / Firefox 独自ストア）・openssl 確認コマンド・トラブル表 7 行（wss のみ失敗、IP 変更時再信頼、825 日上限、iCloud キーチェーン制限等）・削除/更新の心得。
+- **tools/setup_html.mjs 汎用化**: 複数対象化（既定 `Setup.md|setup.html`, `CertTrust.md|CertTrust.html`）、md 内の `*.md` リンクは同名 .html が実在すれば .html へ張替（小文字フォールバック付き）、h1 はタイトル抽出（重複出力なし）。
+- 導線: Setup.md A2.1・A2.3 → CertTrust（md/html 両張替で 3 箇所）、landing H2 ※ → CertTrust.html、CertTrust → setup.html ×2。全ページタグバランス検査済み。
