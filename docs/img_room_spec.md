@@ -1898,3 +1898,13 @@ APP_VER 2.42。
 ### 実装（docs/landing のみ・アプリ無変更）
 - Setup.md: [Node.js](https://nodejs.org/) / [Caddy](https://caddyserver.com/) / [OpenSSL](https://www.openssl.org/) / [nginx](https://nginx.org/) / [systemd](https://systemd.io/) / [Ubuntu](https://ubuntu.com/) / [Raspberry Pi OS] / [avahi](https://avahi.org/) にリンク。**新 A2.3**「LAN IP のみ」: localhost がループバック特例である解説、SampleServerTLS（IP SAN 込み自動生成）と Caddy（IP ホスト(internal CA)）の 2 経路、端末別信頼手順表（Windows Chrome/Edge=システムストア導入・恒久「続行」無し / macOS キーチェーン常時信頼 / iOS プロファイル→完全信頼 / Android CA インストール / Firefox 例外）、IP 変更時 `--regen`+再信頼と DHCP 固定予約推奨、mDNS(.local) と https の独立性注記。
 - landing.html: H 節（Node.js/NodeSource/Caddy/OpenSSL/Ubuntu/Raspberry Pi OS）と C 節 warnbox・landing-pico2.html（Caddy/Node.js・warnbox）にリンクと IP 専用導線（Setup.md A2.3 参照）。タグバランス検査済み。
+
+
+## §73（追加・docs）: セットアップガイド HTML 版と landing 構成図の CSS 化
+
+### 要求
+- Setup ガイドの HTML 版を作る。landing.html の図（ASCII アート）がおかしい。
+
+### 実装
+- **tools/setup_html.mjs（新規）**: `Setup.md → setup.html` 自動生成。mini Markdown 変換（見出し丁符化 A2.1 等、表、fence→bash/ini は `pre.cmd`（📋 コピー JS 付き）、引用→warnbox、リスト、hr、相対/絶対リンク、bold/code）。style は landing.html の `<style>` を流用して見た目同期。正は Setup.md のまま（変更後 `node tools/setup_html.mjs`）。Setup.md 先頭・landing サブナビ・pico2 footer に相互導線。
+- **landing C 節の図**: フォント依存の box-drawing ASCII（全角＋曖昧幅で崩れる）を廃し、**CSS flex の `.flow/.fnode/.farrow`** markup に置換（PC 900px/スマホ 390px でノード可視・中央箭头・box-art 残存 0 を DOM 計測で確認）。figcaption は維持。pico2 の 1 行図は元々崩れないため維持。

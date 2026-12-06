@@ -34,6 +34,16 @@ h2 { margin:52px 0 12px; font-size:1.45em; border-bottom:1px solid var(--line); 
 figure.diagram { margin:20px 0 0; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; overflow-x:auto; }
 figure.diagram pre { margin:0; color:var(--fg); font-size:.86em; line-height:1.5; }
 figure.diagram figcaption { color:var(--mut); font-size:.86em; margin-top:8px; }
+.flow { display:flex; align-items:stretch; gap:10px; flex-wrap:wrap; padding:6px 2px; }
+.fnode { flex:1 1 190px; border:1.5px solid var(--acc); border-radius:10px; padding:10px 12px; display:flex; flex-direction:column; gap:4px; }
+.fnode b { font-size:.95em; }
+.fnode span { color:var(--mut); font-size:.85em; }
+.fnode .fsub { font-size:.8em; }
+.fnode.fold { flex:1 1 120px; border-style:dashed; }
+.farrow { flex:1.6 1 220px; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:3px; text-align:center; }
+.farrow .fh { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.82em; color:var(--acc); word-break:break-all; }
+.farrow .fsym { font-size:1.35em; line-height:1; }
+.farrow span { color:var(--mut); font-size:.8em; }
 pre.cmd { background:#0a0f1a; border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow-x:auto; font-size:.88em; }
 pre.cmd { position:relative; }
 .copybtn { position:absolute; top:6px; right:6px; background:#1b2436; border:1px solid var(--line); color:var(--fg); border-radius:6px; padding:2px 9px; cursor:pointer; font-size:.9em; }
@@ -76,7 +86,7 @@ footer a { color:var(--acc); }
 	</div>
 	<div class="cta">
 		<a class="main" href="./wwwroot/img_room.html">アプリを開く</a>
-		<a class="sub" href="./Setup.md">セットアップ手順（Pico W / Node.js）</a>
+		<a class="sub" href="./Setup.md">セットアップ手順（Pico W / Node.js）</a> <a class="sub" href="./setup.html">手順 HTML 版</a>
 		<a class="sub" href="./landing-pico2.html">🍇 Pico 2 W セットアップ案内</a>
 		<a class="sub" href="./docs/img_room_spec.md">仕様書</a>
 	</div>
@@ -93,18 +103,30 @@ footer a { color:var(--acc); }
 
 	<h2><span class="tally">C</span>システム構成</h2>
 	<figure class="diagram">
-		<pre>
-┌─────────────────┐        https（静的ファイルのみ）        ┌──────────────────┐
-│ ブラウザ         │ ◄───────────────────────────────────── │ GitHub Pages      │
-│ ImageRoom アプリ │                                        │ （このリポジトリ） │
-└───────┬─────────┘                                        └──────────────────┘
-        │ ws(s)://あなたのLANサーバー:8080/ws/chat/&lt;部屋ID&gt;
-┌───────▼─────────┐
-│ 自宅 LAN サーバー │  ← ステートレス中継（通信は全て LAN の中で完結）
-│                  │     写真の実体は参加者端末にだけ常時保存
-│ Raspberry Pi     │     Node.js（PC/NAS）でも Pico W でも動く軽量実装
-│ Pico W / Node.js │
-└─────────────────┘</pre>
+		<div class="flow">
+			<div class="fnode">
+				<b>ブラウザ</b>
+				<span>スマホ / PC / タブレット（Safari・Chrome 等）</span>
+				<span class="fsub">写真の認証・保存はすべてブラウザ内で完結</span>
+			</div>
+			<div class="farrow">
+				<span class="fh">https</span>
+				<span class="fsym">⇄</span>
+				<span>アプリの静的配信（GitHub Pages / サーバー自体）</span>
+				<span class="fh">ws(s)://&lt;LAN-IP&gt;:8080/ws/chat/&lt;部屋ID&gt;</span>
+				<span class="fsym">⇄</span>
+				<span>WebSocket 中継（フレームは設計上無暗号・§6.5）</span>
+			</div>
+			<div class="fnode">
+				<b>自宅 LAN</b>
+				<span>Raspberry Pi Pico W / Node.js サーバー（PC・NAS）</span>
+				<span class="fsub">中継のみ。写真は各端末のブラウザに保存</span>
+			</div>
+			<div class="fnode fold">
+				<b>仲間</b>
+				<span>同じ LAN / Pages 経由で参加</span>
+			</div>
+		</div>
 		<figcaption>アプリは GitHub Pages が配信。LAN サーバーの役割は WebSocket 中継（＋お好みで静的配信）のみです。</figcaption>
 	</figure>
 	<div class="warnbox"><b>🔐 セキュアコンテキストが必要（重要）</b><br>ImageRoom は写真の認証・重複判定・保存にブラウザ標準の暗号（WebCrypto）と私密保存エリア（OPFS）を使います。これらは <b>https（サーバーの LAN IP しか分からなくても、IP を SAN に含む自己署名証明書を信頼すれば可 → <a href="./Setup.md">Setup.md A2.3</a>）または localhost でしか動きません</b>。LAN の <code>http://192.168.x.x:8080</code> 直結では、アプリが画面上に警告を出し、部屋作成・ログイン・保存が動作しません（全ブラウザ共通）。ワンボックス運用でも <code>caddy reverse-proxy --from :8443 --to 127.0.0.1:8080</code> で <code>https://&lt;LAN-IP&gt;:8443/img_room.html</code> を使ってください（Setup.md A2.1 / Pico 版は landing-pico2.html の注意参照）。</div>

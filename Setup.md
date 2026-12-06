@@ -1,5 +1,7 @@
 # ImageRoom セットアップガイド
 
+> 📄 閲覧用 HTML 版（ワンクリックコピー付き・自動生成）: [setup.html](./setup.html) — 正はこのファイルです。変更後は `node tools/setup_html.mjs` で再生成
+
 **前提（コンセプト）**: アプリ本体（HTML/JS）は **GitHub Pages の静的配信**で公開します。
 あなたが自宅に用意するのは **WebSocket 中継サーバー 1 台だけ** —
 Raspberry Pi **Pico W** でも、普通の **Node.js**（PC / NAS / Raspberry Pi 等）でも動きます。
