@@ -82,7 +82,7 @@ footer a { color:var(--acc); }
 自宅 LAN サーバー（Node.js 版 または Pico W 版）</pre>
 <div class="warnbox">仕様の全体像: <a href="docs/img_room_spec.md">docs/img_room_spec.md</a>（v2.30）<br>新規利用者の紹介ページ: <a href="./landing.html">landing.html</a><br>Pico 2 W のセットアップ案内（紹介調）: <a href="./landing-pico2.html">landing-pico2.html</a> — 詳細手順は本書 B 節が正</div>
 <hr>
-<h2><span class="tally">0</span>アプリ本体を GitHub Pages に公開（共通・1 回だけ）</h2>
+<h2><span class="tally">0</span> アプリ本体を GitHub Pages に公開（共通・1 回だけ）</h2>
 <ol>
 <li>このリポジトリを自分の GitHub に push する。</li>
 <li>リポジトリの <strong>Settings → Pages</strong> で <strong>Deploy from a branch</strong> を選び、</li>
@@ -99,15 +99,15 @@ footer a { color:var(--acc); }
 <p>Pages 側は静的ファイルしか配信しません。**接続先の LAN サーバーアドレスは</p>
 <p>アプリ内の「⚙️ 接続設定」で指定**します（§A5 / QR でも反映可）。</p>
 <hr>
-<h2><span class="tally">A</span>Node.js 版（推奨 — PC・NAS・Raspberry Pi 等）</h2>
-<h3><span class="tally">A1</span>起動</h3>
+<h2><span class="tally">A</span> Node.js 版（推奨 — PC・NAS・Raspberry Pi 等）</h2>
+<h3><span class="tally">A1</span> 起動</h3>
 <p>前提: <strong><a href="https://nodejs.org/">Node.js</a> 18 以上</strong>（ESM / クラス静的フィールド使用）。ランタイム依存パッケージなし。</p>
 <pre class="cmd">git clone https://github.com/&lt;あなたのユーザー名&gt;/TMiniWebServerES.git
 cd TMiniWebServerES
 npm run server        # = TMiniWebServerES/SampleServer.js start</pre>
 <p>これだけで <code>0.0.0.0:8080</code> に <strong>静的配信 + WebSocket 中継</strong>（<code>/ws/chat/&lt;roomId&gt;</code>）が立ちます。</p>
 <p>LAN 上の IP は <code>hostname -I</code> 等で確認。ファイアウォールで <strong>8080/tcp</strong>（下記 wss を使うなら 8443/tcp も）を LAN 向けに開放。</p>
-<h3><span class="tally">A2</span>つなぎ方は 2 とおり</h3>
+<h3><span class="tally">A2</span> つなぎ方は 2 とおり</h3>
 <table>
 <tr><th>形態</th><th>アプリ URL</th><th>接続先</th><th>備考</th></tr>
 <tr><td><strong>ワンボックス（最速）</strong></td><td><code>http://&lt;LAN-IP&gt;:8080/img_room.html</code></td><td>同一 origin なので<strong>接続設定は不要</strong></td><td>Pages を使わない最小構成</td></tr>
@@ -116,7 +116,7 @@ npm run server        # = TMiniWebServerES/SampleServer.js start</pre>
 <table>
 <tr><th><strong>GitHub Pages アプリ</strong></th><th><code>https://&lt;user&gt;.github.io/.../img_room.html</code></th><th><code>wss://&lt;LAN-IP&gt;:8443</code></th><th>https ページは <code>ws://</code>（非 TLS）をブラウザが遮断するため <strong>A3 の wss 終端が必要</strong></th></tr>
 </table>
-<h3><span class="tally">A2</span>1 セキュアコンテキストの必須条件（重要・全ブラウザ共通）</h3>
+<h3><span class="tally">A2.1</span>セキュアコンテキストの必須条件（重要・全ブラウザ共通）</h3>
 <p>ImageRoom は認証（WebCrypto: SHA-256 ハッシュ・ECDSA 署名）と保存（OPFS）を<strong>ブラウザ標準 API</strong> で行います。これらの API は<strong>セキュアコンテキスト（https または localhost）でのみ利用可能</strong>です。</p>
 <ul>
 <li><code>http://192.168.x.x:8080</code> のような <strong>LAN IP 直結の http では、アプリは警告を表示し、部屋作成・ログイン・保存は動作しません</strong>（Chromium/Firefox/Safari 実測。ブラウザは localhost と https 以外のオリジンではこれらの API を無効化します）。</li>
@@ -124,7 +124,7 @@ npm run server        # = TMiniWebServerES/SampleServer.js start</pre>
 </ul>
 <pre class="cmd">caddy reverse-proxy --from &lt;LAN-IP&gt;:8443 --to 127.0.0.1:8080 --disable-redirects
 # アプリ URL: https://&lt;LAN-IP&gt;:8443/img_room.html  ← 静的+ws が同一 https origin（接続設定も不要）
-# ※ --from の「ホスト/IP 部」が TLS の开关。`:8443` のように host 無しで書くと
+# ※ --from の「ホスト/IP 部」が TLS の ON/OFF の鍵。`:8443` のように host 無しで書くと
 #    Caddy は **丸ごと平文 HTTP** で配信し、ブラウザは https 接続で
 #    「SSL received a record that exceeded the maximum permissible length」を受信します。
 #    IP を付けると internal CA（root.crt 1 本で全端末信頼）で https 化します。
@@ -134,17 +134,17 @@ npm run server        # = TMiniWebServerES/SampleServer.js start</pre>
 <li>GitHub Pages 経由なら https が既定なので、接続先だけ <code>wss://&lt;LAN-IP&gt;:8443</code>（A3）にします。</li>
 <li>端末では初回に Caddy の自己証明書を信頼設定してください（http://localhost 開発は常に OK）。 手順の詳細は <a href="./CertTrust.html">CertTrust.md</a>（<a href="./CertTrust.html">HTML 版</a>）に別立てしました。 QR 一発配布（root.crt をフラグメントで届けて <a href="./wwwroot/landing-ca.html">landing-ca.html</a> で DL・<code>--pass</code> 暗号化・<code>--name</code> 変更・受信側は同一 URL の QR 画像を再表示）は <code>node tools/caddy_ca_qr.mjs</code> — 詳細は CertTrust.md §1。</li>
 </ul>
-<h3><span class="tally">A2</span>2 Caddy なしの直接 https/wss（SampleServerTLS.js・オレオレ証明書）</h3>
+<h3><span class="tally">A2.2</span>Caddy なしの直接 https/wss（SampleServerTLS.js・オレオレ証明書）</h3>
 <p>リレー本体（SampleServer.js）は無変更のまま、<strong>TLS 版を横に</strong>用意しました。起動するとオレオレ証明書を自動生成し（SAN にその機械の LAN IPv4 を全て・有効 825 日＝iOS 上限）、同じポートで https 静的配信 + wss を提供します。</p>
 <pre class="cmd">cd TMiniWebServerES &amp;&amp; node SampleServerTLS.js 8443   # 既存 certs/ は再利用。--regen で再生成
-# アプリ URL: https://&lt;LAN-IP&gt;:8443/img_room.html    ← 静的と wss が同一ポート・同一信任</pre>
+# アプリ URL: https://&lt;LAN-IP&gt;:8443/img_room.html    ← 静的と wss が同一ポート・同一信頼</pre>
 <ol>
 <li>各端末のブラウザで初めて <code>https://&lt;LAN-IP&gt;:8443/</code> を開き、「信頼しないで続行」→証明書を確認して信頼設定（または OS の証明書信頼設定に入れる）</li>
-<li>それだけで <code>wss://&lt;LAN-IP&gt;:8443/ws/chat/&lt;roomId&gt;</code> も同じ信任で通ります（https ページなのでセキュアコンテキスト条件も満たします）</li>
+<li>それだけで <code>wss://&lt;LAN-IP&gt;:8443/ws/chat/&lt;roomId&gt;</code> も同じ信頼で通ります（https ページなのでセキュアコンテキスト条件も満たします）</li>
 <li>LAN アドレスが変わったら <code>--regen</code>（SAN 更新）。<a href="https://www.openssl.org/">OpenSSL</a> が必要（<a href="https://ubuntu.com/">Ubuntu</a>/<a href="https://www.raspberrypi.com/software/operating-systems/">Raspberry Pi OS</a> 標準）</li>
 <li>アプリは <strong>v2.42 から ws 接続先を LAN アドレスに限定</strong>します（192.168.x / 10.x / 172.16-31.x / 169.254.x / *.local / *.lan / localhost。wss 初回失敗時はオレオレ証明書の信頼案内トーストを表示）</li>
 </ol>
-<h3><span class="tally">A2</span>3 サーバーの LAN IP アドレスしか分からない場合（ホスト名・CA なしでも https/wss）</h3>
+<h3><span class="tally">A2.3</span>サーバーの LAN IP アドレスしか分からない場合（ホスト名・CA なしでも https/wss）</h3>
 <p>ブラウザが http をセキュアコンテキストとして扱うのは <code>localhost</code>（ループバック）だけの特例で、<strong>LAN IP 直結の http は特例になりません</strong>。サーバーの IP（例 <code>192.168.2.14</code>）しか分からない環境でも、<strong>IP を SAN に含む自己署名証明書</strong>なら https/wss にできます — 上で挙げた 2 とおりの実装はいずれも IP 対応済みです:</p>
 <ul>
 <li><strong>SampleServerTLS.js</strong>: LAN IPv4 を全て SAN に含めて自動生成するので、<code>https://&lt;LAN-IP&gt;:8443/</code> がそのまま通ります（A2.2）</li>
@@ -161,7 +161,7 @@ npm run server        # = TMiniWebServerES/SampleServer.js start</pre>
 </table>
 <p>信頼設定後は <code>https://&lt;LAN-IP&gt;:8443/img_room.html</code> がセキュアコンテキストになり、wss も同一 origin 接続設定不要で通ります。IP が変わった場合は証明書再生成（TLS 版: <code>--regen</code>／Caddy: 自動）と<strong>再信頼</strong>が必要です — LAN 側は DHCP 固定予約を推奨します。</p>
 <p>補足: LAN 内に mDNS（<a href="https://avahi.org/">avahi</a>、Linux 標準／RasPi OS 既定）があれば <code>http://&lt;hostname&gt;.local</code> の名前解決も使えますが、<strong>http のままではセキュアコンテキストにならない</strong>点に注意（名前の有無と https は別問題）。アプリの LAN ゲート（§71）は IP 直結・<code>.local</code> 名いずれも許可します。</p>
-<h3><span class="tally">A3</span>wss 終端を 1 行（Caddy の例）</h3>
+<h3><span class="tally">A3</span> wss 終端を 1 行（Caddy の例）</h3>
 <pre class="cmd">sudo apt install caddy
 caddy reverse-proxy --from &lt;LAN-IP&gt;:8443 --to 127.0.0.1:8080 --disable-redirects</pre>
 <p><strong>よくある落とし穴（v2.11 で実測）</strong>：<code>--from :8443</code>（host 部なし）は automatic HTTPS の対象にならず、そのポートが<strong>平文 HTTP</strong> で配信されます。https で叩いたブラウザ/Firefox には <code>SSL received a record that exceeded the maximum permissible length</code>（curl では <code>wrong version number</code>）が出ます — 証明書の信頼以前に TLS が成立していないサインです。host/IP を付けると internal CA 名の https になり、<code>--disable-redirects</code> を付けると非 root でも張れる :80 中継サーバを諦めて起動します。</p>
@@ -169,7 +169,7 @@ caddy reverse-proxy --from &lt;LAN-IP&gt;:8443 --to 127.0.0.1:8080 --disable-red
 <p><strong>中継フレーム自体はアプリ層では無暗号（LAN 前提の設計・spec §6.5）</strong> です。wss 終端を通すとブラウザ↔サーバー間 TLS で転送秘匿も得られます。家庭 LAN を超えた見知らぬ端末が同一ネットワークに居る環境では wss 運用を推奨します。</p>
 <p><a href="https://nginx.org/">nginx</a> を使う場合は <code>Upgrade</code>/<code>Connection</code> ヘッダを透過する設定で同じ ports 構成にできます</p>
 <p>（<code>location /ws/ { proxy_pass http://127.0.0.1:8080; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; }</code>）。</p>
-<h3><span class="tally">A4</span>常時起動（[systemd](https://systemd.io/) の例）</h3>
+<h3><span class="tally">A4</span> 常時起動（[systemd](https://systemd.io/) の例）</h3>
 <pre class="cmd"># /etc/systemd/system/imgroom.service
 [Unit]
 Description=ImageRoom LAN WebSocket relay
@@ -181,7 +181,7 @@ Restart=always
 [Install]
 WantedBy=multi-user.target</pre>
 <pre class="cmd">systemctl --user enable --now imgroom   # または /etc/systemd/system に置いて system で</pre>
-<h3><span class="tally">A5</span>アプリ内の接続設定</h3>
+<h3><span class="tally">A5</span> アプリ内の接続設定</h3>
 <ul>
 <li>トップページ（ログイン画面）または部屋ヘッダーの <strong>⚙️ 接続設定</strong> を開き、</li>
 </ul>
@@ -196,37 +196,37 @@ WantedBy=multi-user.target</pre>
 <li>データの保存エリア（OPFS / IndexedDB / localStorage / sessionStorage）と<strong>確実な消し方</strong>の一覧は <a href="./landing.html">landing.html</a> の「保存エリアと消し方」節にあります。</li>
 </ul>
 <hr>
-<h2><span class="tally">B</span>Raspberry Pi Pico W 版（基板 1 枚で完結）</h2>
+<h2><span class="tally">B</span> Raspberry Pi Pico W 版（基板 1 枚で完結）</h2>
 <p>Pico W（Kaluma 1.2.1）でも同一の中継＋静的配信が動きます。</p>
 <p>Pico 版は <strong>http（LAN 内）のみ</strong>の構成です — GitHub Pages（https）からの <code>ws://</code> 接続は</p>
 <p>ブラウザの mixed-content 遮断で使えないため、<strong>アプリ URL は Pico W 自身の静的配信</strong></p>
 <p>（<code>http://&lt;pico-ip&gt;:8080/img_room.html</code>）を使います。接続設定は不要です。</p>
 <div class="warnbox">⚠️ <strong>ただし A2.1 の制約がそのまま効きます</strong>: Pico 直結の http はセキュアコンテキストでないため、WebCrypto/OPFS が使えず <strong>部屋作成・ログインは動作しません</strong>（アプリが画面上に警告を出します）。Pico 版を実運用するには、LAN 内の別マシン（PC/NAS/Raspberry Pi）に https リバースプロキシを置き、Pico を https で噛ませてください:<br><br>```bash<br>caddy reverse-proxy --from &lt;proxy-ip&gt;:8443 --to &lt;pico-ip&gt;:8080 --disable-redirects<br># 各端末からは https://&lt;proxy-ip&gt;:8443/img_room.html を開く（静的+ws ともプロキシ経由）<br>```</div>
-<h3><span class="tally">B1</span>Kaluma のフラッシュ</h3>
+<h3><span class="tally">B1</span> Kaluma のフラッシュ</h3>
 <p><a href="https://kalumajs.org/">Kaluma 公式サイト</a> から Pico W（または Pico2 W）用の <code>.uf2</code> をダウンロードし、</p>
 <p>BOOTSEL ボタン押しっ放しで USB 接続 → ストレージにコピーしてフラッシュ。</p>
-<h3><span class="tally">B2</span>ビルド</h3>
+<h3><span class="tally">B2</span> ビルド</h3>
 <pre class="cmd">git clone https://github.com/&lt;あなたのユーザー名&gt;/TMiniWebServerES.git
 cd TMiniWebServerES
 npm install          # rollup と @kaluma/cli を導入
 npm run build        # TMiniWebServerES/main.js → bundle.js（1 ファイル化）</pre>
-<h3><span class="tally">B3</span>Wi-Fi 設定（初回のみ・kaluma shell）</h3>
+<h3><span class="tally">B3</span> Wi-Fi 設定（初回のみ・kaluma shell）</h3>
 <pre class="cmd">sudo npx kaluma shell</pre>
 <p>REPL 内で:</p>
 <pre>storage.setItem('WIFI_SSID', 'あなたのSSID');
 storage.setItem('WIFI_PASSWORD', 'パスワード');
 storage.setItem('WIFI_SECURITY', 'WPA2_WPA_PSK');</pre>
 <p><code>Ctrl + z</code> で抜ける。</p>
-<h3><span class="tally">B4</span>書き込み</h3>
+<h3><span class="tally">B4</span> 書き込み</h3>
 <pre class="cmd">sudo npm run build_flash   # サーバープログラム（bundle.js）をフラッシュ
 sudo npm run wwwload       # wwwroot 配下（約 680KB・46 ファイル）を転送</pre>
 <p>※ REPL 側のディレクトリが未作成なら <code>sudo npx kaluma shell</code> → <code>.mkdir wwwroot</code> を先に。</p>
 <p>（README の手順どおり。<code>wwwload</code> は <code>kaluma put</code> のラップです。）</p>
-<h3><span class="tally">B5</span>IP 確認とアクセス</h3>
+<h3><span class="tally">B5</span> IP 確認とアクセス</h3>
 <pre class="cmd">sudo npx kaluma shell
 &gt; .load             # [log] ####1#getConnection ip:192.168.x.y と出れば OK</pre>
 <p>ブラウザで <strong><code>http://&lt;pico-ip&gt;:8080/img_room.html</code></strong> を開くと起動確認ができます（この段階では http なので A2.1 の警告が出てログインは不可）。実運用は上の https プロキシ経由 <strong><code>https://&lt;proxy-ip&gt;:8443/img_room.html</code></strong> で部屋を作る/参加する。</p>
-<h3><span class="tally">B6</span>注意（Pico 版）</h3>
+<h3><span class="tally">B6</span> 注意（Pico 版）</h3>
 <ul>
 <li>IP は DHCP 割当。<strong>ルーターの MAC 固定</strong>などでアドレスを固定して共有しやすくしてください。</li>
 <li>中継は小フレーム分割で動作しますが RAM/スループットが小さいため、</li>
@@ -236,7 +236,7 @@ sudo npm run wwwload       # wwwroot 配下（約 680KB・46 ファイル）を�
 <li>カメラでの QR スキャンは https/localhost のみの制約（LAN http では PNG ファイル選択で代替）。</li>
 </ul>
 <hr>
-<h2><span class="tally">C</span>仲間への共有</h2>
+<h2><span class="tally">C</span> 仲間への共有</h2>
 <ol>
 <li>Pages 版ならアプリ URL、Pico/ワンボックス版なら <code>http://&lt;LAN-IP&gt;:8080/img_room.html</code> を渡す。</li>
 <li>接続設定 QR（または <code>#部屋名:b64url(ws)</code> リンク）をスキャンしてもらう。</li>

@@ -72,7 +72,7 @@ ImageRoom は認証（WebCrypto: SHA-256 ハッシュ・ECDSA 署名）と保存
 ```bash
 caddy reverse-proxy --from <LAN-IP>:8443 --to 127.0.0.1:8080 --disable-redirects
 # アプリ URL: https://<LAN-IP>:8443/img_room.html  ← 静的+ws が同一 https origin（接続設定も不要）
-# ※ --from の「ホスト/IP 部」が TLS の开关。`:8443` のように host 無しで書くと
+# ※ --from の「ホスト/IP 部」が TLS の ON/OFF の鍵。`:8443` のように host 無しで書くと
 #    Caddy は **丸ごと平文 HTTP** で配信し、ブラウザは https 接続で
 #    「SSL received a record that exceeded the maximum permissible length」を受信します。
 #    IP を付けると internal CA（root.crt 1 本で全端末信頼）で https 化します。
@@ -89,11 +89,11 @@ caddy reverse-proxy --from <LAN-IP>:8443 --to 127.0.0.1:8080 --disable-redirects
 
 ```bash
 cd TMiniWebServerES && node SampleServerTLS.js 8443   # 既存 certs/ は再利用。--regen で再生成
-# アプリ URL: https://<LAN-IP>:8443/img_room.html    ← 静的と wss が同一ポート・同一信任
+# アプリ URL: https://<LAN-IP>:8443/img_room.html    ← 静的と wss が同一ポート・同一信頼
 ```
 
 1. 各端末のブラウザで初めて `https://<LAN-IP>:8443/` を開き、「信頼しないで続行」→証明書を確認して信頼設定（または OS の証明書信頼設定に入れる）
-2. それだけで `wss://<LAN-IP>:8443/ws/chat/<roomId>` も同じ信任で通ります（https ページなのでセキュアコンテキスト条件も満たします）
+2. それだけで `wss://<LAN-IP>:8443/ws/chat/<roomId>` も同じ信頼で通ります（https ページなのでセキュアコンテキスト条件も満たします）
 3. LAN アドレスが変わったら `--regen`（SAN 更新）。[OpenSSL](https://www.openssl.org/) が必要（[Ubuntu](https://ubuntu.com/)/[Raspberry Pi OS](https://www.raspberrypi.com/software/operating-systems/) 標準）
 4. アプリは **v2.42 から ws 接続先を LAN アドレスに限定**します（192.168.x / 10.x / 172.16-31.x / 169.254.x / *.local / *.lan / localhost。wss 初回失敗時はオレオレ証明書の信頼案内トーストを表示）
 

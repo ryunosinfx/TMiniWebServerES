@@ -9,7 +9,7 @@ ImageRoom を LAN の https/wss で使うと、初回は**サーバーの証明�
 
 | サーバー構成 | 証明書の正体 | 信頼するのは |
 |---|---|---|
-| [Caddy](https://caddyserver.com/) リバースプロキシ（Setup.md A2.1/A3） | Caddy が自動生成する **internal CA 署名的証明書**（IP ホスト用も発行可） | Caddy **ルート CA 1 本**（`root.crt`）。以後 Caddy が出す証明書はすべて無設定で通る |
+| [Caddy](https://caddyserver.com/) リバースプロキシ（Setup.md A2.1/A3） | Caddy が自動生成する **internal CA が署名した証明書**（IP ホスト用も発行可） | Caddy **ルート CA 1 本**（`root.crt`）。以後 Caddy が出す証明書はすべて無設定で通る |
 | `SampleServerTLS.js`（Setup.md A2.2） | **オレオレ（自己署名）証明書**。SAN にその機械の LAN IPv4 全て・有効 825 日（iOS 上限） | サーバー 1 台につき**その証明書 1 本**（`imgrm.crt`） |
 
 - Caddy の CA ファイル（Linux 既定）: `~/.local/share/caddy/pki/authorities/local/root.crt`（同期用 `root.key` は**サーバーから絶対持ち出さない**）（`$XDG_DATA_HOME/caddy/...` で格納場所を変更可）
@@ -104,8 +104,8 @@ curl -vI https://<LAN-IP>:8443/img_room.html
 
 ## 5. 削除・更新の心得
 
-- 端末の信頼設定は**残ったままサーバーが消えても無害**です（CA/証明書を消す则是 端末側の削除メニューから）
-- 秘密鍵（`root.key` / `imgrm.key`）はサーバー内にのみ保持。`certs/` ごとバックアップすれば再構築時に同じ信任が続きます
+- 端末の信頼設定は**残ったままサーバーが消えても無害**です（CA/証明書そのものを消したい場合は、端末側の削除メニューから）
+- 秘密鍵（`root.key` / `imgrm.key`）はサーバー内にのみ保持。`certs/` ごとバックアップすれば再構築時に同じ信頼が続きます
 - 組織的な正規 CA は不要です — ImageRoom の設計（spec §6.5/§71）は LAN 内信頼を前提とし、認証（パスワード seed・ECDSA クレーム）は証明書とは独立に効いています
 
 ---

@@ -72,10 +72,10 @@ footer a { color:var(--acc); }
 	<p class="sub"><a href="./landing.html">← ランディングへ</a> · 正（ソース）は <a href="./CertTrust.md">CertTrust.md</a>。この HTML 版は <code>node tools/setup_html.mjs</code> で自動生成（各コマンド欄右上 📋 でコピー可）</p>
 <div class="warnbox">📄 閲覧用 HTML 版（自動生成）: <a href="./CertTrust.html">CertTrust.html</a> — 正はこのファイルです。変更後は <code>node tools/setup_html.mjs</code> で再生成<br>関連: <a href="./setup.html">Setup.md</a>（A2.1〜A2.3） · <a href="./landing.html">landing.html</a></div>
 <p>ImageRoom を LAN の https/wss で使うと、初回は<strong>サーバーの証明書が「信頼できない」と表示されて開けません</strong>。これはエラーではなく正常な動作です — このガイドでは <a href="https://caddyserver.com/">Caddy</a> の自己 CA と、同梱 TLS 版（<code>SampleServerTLS.js</code>）の<strong>オレオレ証明書</strong>を各端末で一度だけ信頼に通す手順をまとめます。</p>
-<h2><span class="tally">1</span>証明書は 2 通り、信頼の形も 2 通り</h2>
+<h2><span class="tally">1</span> 証明書は 2 通り、信頼の形も 2 通り</h2>
 <table>
 <tr><th>サーバー構成</th><th>証明書の正体</th><th>信頼するのは</th></tr>
-<tr><td><a href="https://caddyserver.com/">Caddy</a> リバースプロキシ（Setup.md A2.1/A3）</td><td>Caddy が自動生成する <strong>internal CA 署名的証明書</strong>（IP ホスト用も発行可）</td><td>Caddy <strong>ルート CA 1 本</strong>（<code>root.crt</code>）。以後 Caddy が出す証明書はすべて無設定で通る</td></tr>
+<tr><td><a href="https://caddyserver.com/">Caddy</a> リバースプロキシ（Setup.md A2.1/A3）</td><td>Caddy が自動生成する <strong>internal CA が署名した証明書</strong>（IP ホスト用も発行可）</td><td>Caddy <strong>ルート CA 1 本</strong>（<code>root.crt</code>）。以後 Caddy が出す証明書はすべて無設定で通る</td></tr>
 <tr><td><code>SampleServerTLS.js</code>（Setup.md A2.2）</td><td><strong>オレオレ（自己署名）証明書</strong>。SAN にその機械の LAN IPv4 全て・有効 825 日（iOS 上限）</td><td>サーバー 1 台につき<strong>その証明書 1 本</strong>（<code>imgrm.crt</code>）</td></tr>
 </table>
 <ul>
@@ -99,7 +99,7 @@ footer a { color:var(--acc); }
 scp ~/.local/share/caddy/pki/authorities/local/root.crt &lt;あなた&gt;@&lt;Mac&gt;:~/Downloads/
 # 中身確認（SAN に LAN IP が入っていることを目視）
 openssl x509 -in root.crt -noout -subject -enddate -ext subjectAltName</pre>
-<h2><span class="tally">2</span>端末別の信頼設定</h2>
+<h2><span class="tally">2</span> 端末別の信頼設定</h2>
 <h3><span class="tally">2</span>1 Windows 10/11（Chrome / Edge）</h3>
 <pre class="cmd">certmgr.msc   # ユーザーストア。全端末共通にするなら certlm.msc（ローカルマシン）を推奨</pre>
 <ol>
@@ -131,7 +131,7 @@ openssl x509 -in root.crt -noout -subject -enddate -ext subjectAltName</pre>
 <li>Firefox は OS とは<strong>別の証明書ストア</strong>を持ちます: 設定 → プライバシーとセキュリティ → 証明書 → <strong>検証用証明書</strong>タブで <code>root.crt</code> / <code>imgrm.crt</code> をインポート（「この CA が Web サイトを特定するために使用できる」にチェック）</li>
 <li>一時回避: サイトの「例外を追加」。Firefox はサイト単位例外が<strong>同一 host:port の wss にも効きます</strong>（Chrome ではこの方法では wss が通らないことがあります）</li>
 </ul>
-<h2><span class="tally">3</span>効いているかの確認</h2>
+<h2><span class="tally">3</span> 効いているかの確認</h2>
 <pre class="cmd"># サーバー側: SAN に LAN IP が入っているか
 openssl x509 -in certs/imgrm.crt -noout -ext subjectAltName   # TLS 版
 # 端末側: 証明書エラーなしで 200 が返るか（curl は OS とは別の CA 束を使うので端末信頼とは別検証）
@@ -140,7 +140,7 @@ curl -vI https://&lt;LAN-IP&gt;:8443/img_room.html</pre>
 <li>ブラウザで <code>https://&lt;LAN-IP&gt;:8443/img_room.html</code> が<strong>警告なしに開ける</strong>こと</li>
 <li>開発者ツール Console に <code>WebSocket connection to 'wss://…' failed: …ERR_CERT…</code> が出ないこと（出続ける場合 → 下のトラブル表）</li>
 </ul>
-<h2><span class="tally">4</span>トラブル表</h2>
+<h2><span class="tally">4</span> トラブル表</h2>
 <table>
 <tr><th>症状</th><th>原因</th><th>対処</th></tr>
 <tr><td>Firefox「<strong>SSL received a record that exceeded the maximum permissible length</strong>」（curl: wrong version number）</td><td>Caddy の <code>--from :8443</code> に <strong>host/IP 部がなく、そのポートが平文 HTTP 配信</strong>になっている（TLS 以前の問題）</td><td><code>--from &lt;LAN-IP&gt;:8443</code> と host を明記＋<code>--disable-redirects</code>（A2.1/A3）。<code>curl -v http://&lt;ip&gt;:8443/</code> で 200 が返れば平文 HTTP の証左</td></tr>
@@ -152,10 +152,10 @@ curl -vI https://&lt;LAN-IP&gt;:8443/img_room.html</pre>
 <tr><td>別の Caddy 環境（NAS など）でも赤</td><td>ルート CA は環境ごとに別物</td><td>環境ごとに <code>root.crt</code> を信頼</td></tr>
 <tr><td>macOS 「常に信頼」が選べない</td><td>iCloud キーチェーン同期の制限</td><td><code>sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain &lt;crt&gt;</code></td></tr>
 </table>
-<h2><span class="tally">5</span>削除・更新の心得</h2>
+<h2><span class="tally">5</span> 削除・更新の心得</h2>
 <ul>
-<li>端末の信頼設定は<strong>残ったままサーバーが消えても無害</strong>です（CA/証明書を消す则是 端末側の削除メニューから）</li>
-<li>秘密鍵（<code>root.key</code> / <code>imgrm.key</code>）はサーバー内にのみ保持。<code>certs/</code> ごとバックアップすれば再構築時に同じ信任が続きます</li>
+<li>端末の信頼設定は<strong>残ったままサーバーが消えても無害</strong>です（CA/証明書そのものを消したい場合は、端末側の削除メニューから）</li>
+<li>秘密鍵（<code>root.key</code> / <code>imgrm.key</code>）はサーバー内にのみ保持。<code>certs/</code> ごとバックアップすれば再構築時に同じ信頼が続きます</li>
 <li>組織的な正規 CA は不要です — ImageRoom の設計（spec §6.5/§71）は LAN 内信頼を前提とし、認証（パスワード seed・ECDSA クレーム）は証明書とは独立に効いています</li>
 </ul>
 <hr>

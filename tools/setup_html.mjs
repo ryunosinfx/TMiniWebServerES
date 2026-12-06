@@ -21,7 +21,7 @@ const inline = t => esc(t)
 	.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
 	.replace(/`([^`]+)`/g, '<code>$1</code>');
 const tally = txt => { // 「A2.1 見出し」→ 丁符 + 残り
-	const m = /^([0-9]+|[A-Z][0-9]*(?:\.[0-9]+)*)[.．]\s*(.*)$/.exec(txt);
+	const m = /^([0-9]+|[A-Z][0-9]*(?:\.[0-9]+)*)(?:[.．\s　]|$)(.*)$/.exec(txt);
 	if (!m) return txt;
 	return `<span class="tally">${m[1]}</span>${m[2]}`;
 };

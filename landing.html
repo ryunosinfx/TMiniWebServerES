@@ -201,7 +201,7 @@ npm run server        # 0.0.0.0:8080 で静的配信 + WebSocket 中継が起動
 				<li>他の参加端末が 1 台でも残っていれば、そこが「backup」です。手元の端末から部屋名+パスワードで参加する</li>
 				<li>モード「同期」「サーバー」で参加すれば、画像は保持者から自動的に再配布されます</li>
 				<li>壊れた機材が作成者だった場合、バックアップした鍵ファイルで新しい端末に作成者権限を継承（ログイン画面「部屋作成者の移譲」）</li>
-				<li>取り替えた機材でサーバーモードノードを 1 台復建し、1 点故障の構造を元に戻す</li>
+				<li>取り替えた機材でサーバーモードノードを 1 台再構築し、1 点故障の構造を元に戻す</li>
 				<li>注意: 画像を保持した端末が<b>最後の 1 台ごと失われると、画像そのものは復旧できません</b>。鍵やパスワードは「権限の証明」であり、失われた画像本体を取り戻すものではありません</li>
 			</ol></td></tr>
 	</table>
@@ -221,7 +221,7 @@ npm run server        # 0.0.0.0:8080 で静的配信 + WebSocket 中継が起動
 		<pre class="cmd">curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - &amp;&amp; sudo apt install -y nodejs</pre>
 		<p>アプリと ws を <b>https（セキュアコンテキスト）</b>で配信するため、<a href="https://caddyserver.com/">Caddy</a> を 1 行で導入して :8443 で https 化します（C 節の警告参照）:</p><p class="note">※ <code>--from</code> に <b>LAN IP を書く</b>のが要点 — host 無し（<code>:8443</code> だけ）だと Caddy は平文 HTTP で配信し、Firefox は「SSL received a record that exceeded the maximum permissible length」を返します。非 root 起動では <code>--disable-redirects</code> 必須（:80 中継のバインド失敗を回避）。</p>
 		<pre class="cmd">sudo apt install -y caddy &amp;&amp; caddy reverse-proxy --from &lt;LAN-IP&gt;:8443 --to 127.0.0.1:8080 --disable-redirects</pre>
-		<p>Caddy を使わず <b>https/wss を直接</b>出すなら同梱の TLS 版（<a href="https://www.openssl.org/">OpenSSL</a> でオレオレ証明書を自動生成・SAN にその機械の LAN IP を全て込み。ブラウザで <code>https://&lt;LAN-IP&gt;:8443/</code> を一度信頼すれば wss も同じ信任で通ります）:</p>
+		<p>Caddy を使わず <b>https/wss を直接</b>出すなら同梱の TLS 版（<a href="https://www.openssl.org/">OpenSSL</a> でオレオレ証明書を自動生成・SAN にその機械の LAN IP を全て込み。ブラウザで <code>https://&lt;LAN-IP&gt;:8443/</code> を一度信頼すれば wss も同じ信頼で通ります）:</p>
 		<pre class="cmd">cd TMiniWebServerES &amp;&amp; node SampleServerTLS.js 8443</pre>
 		<p>※ <b>サーバーの LAN IP しか分からない場合でも</b>上記だけで https/wss が使えます（IP を SAN に含むため）。端末別の証明書信頼設定の手順は <a href="./setup.html">setup.html A2.2〜A2.3</a>。証明書信頼設定の別ガイド: <a href="./CertTrust.html">CertTrust.html</a>。v2.42 以降、アプリの ws 接続先は LAN アドレス限定です（192.168.x・10.x・172.16-31.x・*.local 等）。</p>
 	</div>

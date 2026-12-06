@@ -1955,3 +1955,10 @@ APP_VER 2.42。
 ### ガイド修正（正しい一行）
 - `caddy reverse-proxy --from <LAN-IP>:8443 --to 127.0.0.1:8080 --disable-redirects`
 - 反映: Setup.md A2.1（注記コメント）・A2.3・A3（落とし穴段落）・A5 引用、landing.html H2 pre.cmd+C 節 warnbox+注記、landing-pico2.html warnbox、CertTrust.md トラブル表新行（症状テキスト一致）+XDG_DATA_HOME 補足 → setup.html/CertTrust.html 再生成。実コマンドの `--from :8443` 残存 0（説明文中の言及のみ）。
+
+
+## §78（追加・docs 品質）: ガイド内の中文混入の除去と setup.html 丁符分割修正
+
+- 報告: ガイドに簡体字/中文語彙が混じっている。
+- 実測スキャン（簡体専用コードポイント＋双字語彙 grep）で検出・修正: `TLS の开关`→`ON/OFF の鍵`、`同一信任/同じ信任`→`信頼`（Setup.md A2.2・CertTrust §3/§5・landing H2）、`internal CA 署名的証明書`→`internal CA が署名した証明書`、`消す则是 端末側…`→`消したい場合は…`、`復建`→`再構築`。全 7 ガイドファイルで該当 0 を確認。
+- 併せて tools/setup_html.mjs の丁符正規表現を修正（`A2.2` 見出しが tally `A2`+残り `2 …` に割れていた → `(?:[.．\s]|$)` 区切りで A2.1〜A2.3 正確）。setup.html/CertTrust.html 再生成。
