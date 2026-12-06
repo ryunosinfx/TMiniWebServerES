@@ -79,7 +79,7 @@ footer a { color:var(--acc); }
 <tr><td><code>SampleServerTLS.js</code>（Setup.md A2.2）</td><td><strong>オレオレ（自己署名）証明書</strong>。SAN にその機械の LAN IPv4 全て・有効 825 日（iOS 上限）</td><td>サーバー 1 台につき<strong>その証明書 1 本</strong>（<code>imgrm.crt</code>）</td></tr>
 </table>
 <ul>
-<li>Caddy の CA ファイル（Linux 既定）: <code>~/.local/share/caddy/pki/authorities/local/root.crt</code>（同期用 <code>root.key</code> は<strong>サーバーから絶対持ち出さない</strong>）</li>
+<li>Caddy の CA ファイル（Linux 既定）: <code>~/.local/share/caddy/pki/authorities/local/root.crt</code>（同期用 <code>root.key</code> は<strong>サーバーから絶対持ち出さない</strong>）（<code>$XDG_DATA_HOME/caddy/...</code> で格納場所を変更可）</li>
 <li>TLS 版のファイル: <code>TMiniWebServerES/certs/imgrm.crt</code>（公開鍵証明書のみ配布して可。<code>imgrm.key</code> は private）</li>
 <li>配布は <code>scp</code>・USB・AirDrop など。<strong>https 上で配ると鶏と卵になるので注意</strong>（まず http 中継外の手段、または Caddy なら <code>http://&lt;LAN-IP&gt;:8080</code> の平文サーバーで配ってもよい）</li>
 </ul>
@@ -143,6 +143,7 @@ curl -vI https://&lt;LAN-IP&gt;:8443/img_room.html</pre>
 <h2><span class="tally">4</span>トラブル表</h2>
 <table>
 <tr><th>症状</th><th>原因</th><th>対処</th></tr>
+<tr><td>Firefox「<strong>SSL received a record that exceeded the maximum permissible length</strong>」（curl: wrong version number）</td><td>Caddy の <code>--from :8443</code> に <strong>host/IP 部がなく、そのポートが平文 HTTP 配信</strong>になっている（TLS 以前の問題）</td><td><code>--from &lt;LAN-IP&gt;:8443</code> と host を明記＋<code>--disable-redirects</code>（A2.1/A3）。<code>curl -v http://&lt;ip&gt;:8443/</code> で 200 が返れば平文 HTTP の証左</td></tr>
 <tr><td><code>NET::ERR_CERT_AUTHORITY_INVALID</code> が消えない</td><td>信頼導入ストア違い（ユーザー vs システム / Firefox 独自）</td><td>2.1 は <code>certlm.msc</code>（ローカルマシン）で再導入、Firefox は 2.5</td></tr>
 <tr><td>https は開けるのに <strong>wss だけ失敗</strong></td><td>一時例外では ws が通らないブラウザがある／SAN に IP が無い</td><td>恒久信頼へ変更。<code>--regen</code>（TLS 版）や Caddy 再起動で SAN 更新後、<strong>再信頼</strong></td></tr>
 <tr><td>iOS で証明書タップ後に何も開けない</td><td>「証明書信頼設定」の完全信頼 ON 忘れ</td><td>2.3 の 2 を実行</td></tr>

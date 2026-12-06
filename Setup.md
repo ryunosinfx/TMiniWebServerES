@@ -70,8 +70,14 @@ ImageRoom は認証（WebCrypto: SHA-256 ハッシュ・ECDSA 署名）と保存
 - LAN 内ワンボックスでも https が使えます — [Caddy](https://caddyserver.com/) が TLS 終端を兼ねます:
 
 ```bash
-caddy reverse-proxy --from :8443 --to 127.0.0.1:8080
+caddy reverse-proxy --from <LAN-IP>:8443 --to 127.0.0.1:8080 --disable-redirects
 # アプリ URL: https://<LAN-IP>:8443/img_room.html  ← 静的+ws が同一 https origin（接続設定も不要）
+# ※ --from の「ホスト/IP 部」が TLS の开关。`:8443` のように host 無しで書くと
+#    Caddy は **丸ごと平文 HTTP** で配信し、ブラウザは https 接続で
+#    「SSL received a record that exceeded the maximum permissible length」を受信します。
+#    IP を付けると internal CA（root.crt 1 本で全端末信頼）で https 化します。
+# ※ --disable-redirects は非 root 起動の必須オプション（既定の :80 への中継が
+#    permission denied で Caddy 自体が起動しません）。root 起動なら省略可。
 ```
 
 - GitHub Pages 経由なら https が既定なので、接続先だけ `wss://<LAN-IP>:8443`（A3）にします。
@@ -96,7 +102,7 @@ cd TMiniWebServerES && node SampleServerTLS.js 8443   # 既存 certs/ は再利�
 ブラウザが http をセキュアコンテキストとして扱うのは `localhost`（ループバック）だけの特例で、**LAN IP 直結の http は特例になりません**。サーバーの IP（例 `192.168.2.14`）しか分からない環境でも、**IP を SAN に含む自己署名証明書**なら https/wss にできます — 上で挙げた 2 とおりの実装はいずれも IP 対応済みです:
 
 - **SampleServerTLS.js**: LAN IPv4 を全て SAN に含めて自動生成するので、`https://<LAN-IP>:8443/` がそのまま通ります（A2.2）
-- **[Caddy](https://caddyserver.com/)**: `caddy reverse-proxy --from :8443 --to 127.0.0.1:8080` は IP ホスト用の証明書も internal CA 名義で発行します。信頼は Caddy ルート CA 1 本で全端末に配れます（ファイル: サーバー上の `~/.local/share/caddy/pki/authorities/local/root.crt`）
+- **[Caddy](https://caddyserver.com/)**: `caddy reverse-proxy --from <LAN-IP>:8443 --to 127.0.0.1:8080 --disable-redirects` は IP ホスト用の証明書も internal CA 名義で発行します（--from に IP を書くこと — host 無しは平文 HTTP になる）。信頼は Caddy ルート CA 1 本で全端末に配れます（ファイル: サーバー上の `~/.local/share/caddy/pki/authorities/local/root.crt`）
 
 **各端末での信頼設定（初回 1 度だけ）:**（詳細版は [CertTrust.md](./CertTrust.md)）
 
@@ -116,8 +122,10 @@ cd TMiniWebServerES && node SampleServerTLS.js 8443   # 既存 certs/ は再利�
 
 ```bash
 sudo apt install caddy
-caddy reverse-proxy --from :8443 --to 127.0.0.1:8080
+caddy reverse-proxy --from <LAN-IP>:8443 --to 127.0.0.1:8080 --disable-redirects
 ```
+
+**よくある落とし穴（v2.11 で実測）**：`--from :8443`（host 部なし）は automatic HTTPS の対象にならず、そのポートが**平文 HTTP** で配信されます。https で叩いたブラウザ/Firefox には `SSL received a record that exceeded the maximum permissible length`（curl では `wrong version number`）が出ます — 証明書の信頼以前に TLS が成立していないサインです。host/IP を付けると internal CA 名の https になり、`--disable-redirects` を付けると非 root でも張れる :80 中継サーバを諦めて起動します。
 
 [Caddy](https://caddyserver.com/) が自己 CA の TLS 証明書を自動取得します（IP ホスト用も発行可・各端末で初回に Caddy ルート証明書を信頼 → A2.3）。
 
@@ -168,7 +176,7 @@ Pico 版は **http（LAN 内）のみ**の構成です — GitHub Pages（https�
 > ⚠️ **ただし A2.1 の制約がそのまま効きます**: Pico 直結の http はセキュアコンテキストでないため、WebCrypto/OPFS が使えず **部屋作成・ログインは動作しません**（アプリが画面上に警告を出します）。Pico 版を実運用するには、LAN 内の別マシン（PC/NAS/Raspberry Pi）に https リバースプロキシを置き、Pico を https で噛ませてください:
 >
 > ```bash
-> caddy reverse-proxy --from :8443 --to <pico-ip>:8080
+> caddy reverse-proxy --from <proxy-ip>:8443 --to <pico-ip>:8080 --disable-redirects
 > # 各端末からは https://<proxy-ip>:8443/img_room.html を開く（静的+ws ともプロキシ経由）
 > ```
 

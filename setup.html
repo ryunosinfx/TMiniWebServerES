@@ -122,8 +122,14 @@ npm run server        # = TMiniWebServerES/SampleServer.js start</pre>
 <li><code>http://192.168.x.x:8080</code> のような <strong>LAN IP 直結の http では、アプリは警告を表示し、部屋作成・ログイン・保存は動作しません</strong>（Chromium/Firefox/Safari 実測。ブラウザは localhost と https 以外のオリジンではこれらの API を無効化します）。</li>
 <li>LAN 内ワンボックスでも https が使えます — <a href="https://caddyserver.com/">Caddy</a> が TLS 終端を兼ねます:</li>
 </ul>
-<pre class="cmd">caddy reverse-proxy --from :8443 --to 127.0.0.1:8080
-# アプリ URL: https://&lt;LAN-IP&gt;:8443/img_room.html  ← 静的+ws が同一 https origin（接続設定も不要）</pre>
+<pre class="cmd">caddy reverse-proxy --from &lt;LAN-IP&gt;:8443 --to 127.0.0.1:8080 --disable-redirects
+# アプリ URL: https://&lt;LAN-IP&gt;:8443/img_room.html  ← 静的+ws が同一 https origin（接続設定も不要）
+# ※ --from の「ホスト/IP 部」が TLS の开关。`:8443` のように host 無しで書くと
+#    Caddy は **丸ごと平文 HTTP** で配信し、ブラウザは https 接続で
+#    「SSL received a record that exceeded the maximum permissible length」を受信します。
+#    IP を付けると internal CA（root.crt 1 本で全端末信頼）で https 化します。
+# ※ --disable-redirects は非 root 起動の必須オプション（既定の :80 への中継が
+#    permission denied で Caddy 自体が起動しません）。root 起動なら省略可。</pre>
 <ul>
 <li>GitHub Pages 経由なら https が既定なので、接続先だけ <code>wss://&lt;LAN-IP&gt;:8443</code>（A3）にします。</li>
 <li>端末では初回に Caddy の自己証明書を信頼設定してください（http://localhost 開発は常に OK）。 手順の詳細は <a href="./CertTrust.html">CertTrust.md</a>（<a href="./CertTrust.html">HTML 版</a>）に別立てしました。 QR 一発配布（root.crt をフラグメントで届けて <a href="./wwwroot/landing-ca.html">landing-ca.html</a> で DL・<code>--pass</code> 暗号化・<code>--name</code> 変更・受信側は同一 URL の QR 画像を再表示）は <code>node tools/caddy_ca_qr.mjs</code> — 詳細は CertTrust.md §1。</li>
@@ -142,7 +148,7 @@ npm run server        # = TMiniWebServerES/SampleServer.js start</pre>
 <p>ブラウザが http をセキュアコンテキストとして扱うのは <code>localhost</code>（ループバック）だけの特例で、<strong>LAN IP 直結の http は特例になりません</strong>。サーバーの IP（例 <code>192.168.2.14</code>）しか分からない環境でも、<strong>IP を SAN に含む自己署名証明書</strong>なら https/wss にできます — 上で挙げた 2 とおりの実装はいずれも IP 対応済みです:</p>
 <ul>
 <li><strong>SampleServerTLS.js</strong>: LAN IPv4 を全て SAN に含めて自動生成するので、<code>https://&lt;LAN-IP&gt;:8443/</code> がそのまま通ります（A2.2）</li>
-<li><strong><a href="https://caddyserver.com/">Caddy</a></strong>: <code>caddy reverse-proxy --from :8443 --to 127.0.0.1:8080</code> は IP ホスト用の証明書も internal CA 名義で発行します。信頼は Caddy ルート CA 1 本で全端末に配れます（ファイル: サーバー上の <code>~/.local/share/caddy/pki/authorities/local/root.crt</code>）</li>
+<li><strong><a href="https://caddyserver.com/">Caddy</a></strong>: <code>caddy reverse-proxy --from &lt;LAN-IP&gt;:8443 --to 127.0.0.1:8080 --disable-redirects</code> は IP ホスト用の証明書も internal CA 名義で発行します（--from に IP を書くこと — host 無しは平文 HTTP になる）。信頼は Caddy ルート CA 1 本で全端末に配れます（ファイル: サーバー上の <code>~/.local/share/caddy/pki/authorities/local/root.crt</code>）</li>
 </ul>
 <p><strong>各端末での信頼設定（初回 1 度だけ）:</strong>（詳細版は <a href="./CertTrust.html">CertTrust.md</a>）</p>
 <table>
@@ -157,7 +163,8 @@ npm run server        # = TMiniWebServerES/SampleServer.js start</pre>
 <p>補足: LAN 内に mDNS（<a href="https://avahi.org/">avahi</a>、Linux 標準／RasPi OS 既定）があれば <code>http://&lt;hostname&gt;.local</code> の名前解決も使えますが、<strong>http のままではセキュアコンテキストにならない</strong>点に注意（名前の有無と https は別問題）。アプリの LAN ゲート（§71）は IP 直結・<code>.local</code> 名いずれも許可します。</p>
 <h3><span class="tally">A3</span>wss 終端を 1 行（Caddy の例）</h3>
 <pre class="cmd">sudo apt install caddy
-caddy reverse-proxy --from :8443 --to 127.0.0.1:8080</pre>
+caddy reverse-proxy --from &lt;LAN-IP&gt;:8443 --to 127.0.0.1:8080 --disable-redirects</pre>
+<p><strong>よくある落とし穴（v2.11 で実測）</strong>：<code>--from :8443</code>（host 部なし）は automatic HTTPS の対象にならず、そのポートが<strong>平文 HTTP</strong> で配信されます。https で叩いたブラウザ/Firefox には <code>SSL received a record that exceeded the maximum permissible length</code>（curl では <code>wrong version number</code>）が出ます — 証明書の信頼以前に TLS が成立していないサインです。host/IP を付けると internal CA 名の https になり、<code>--disable-redirects</code> を付けると非 root でも張れる :80 中継サーバを諦めて起動します。</p>
 <p><a href="https://caddyserver.com/">Caddy</a> が自己 CA の TLS 証明書を自動取得します（IP ホスト用も発行可・各端末で初回に Caddy ルート証明書を信頼 → A2.3）。</p>
 <p><strong>中継フレーム自体はアプリ層では無暗号（LAN 前提の設計・spec §6.5）</strong> です。wss 終端を通すとブラウザ↔サーバー間 TLS で転送秘匿も得られます。家庭 LAN を超えた見知らぬ端末が同一ネットワークに居る環境では wss 運用を推奨します。</p>
 <p><a href="https://nginx.org/">nginx</a> を使う場合は <code>Upgrade</code>/<code>Connection</code> ヘッダを透過する設定で同じ ports 構成にできます</p>
@@ -194,7 +201,7 @@ WantedBy=multi-user.target</pre>
 <p>Pico 版は <strong>http（LAN 内）のみ</strong>の構成です — GitHub Pages（https）からの <code>ws://</code> 接続は</p>
 <p>ブラウザの mixed-content 遮断で使えないため、<strong>アプリ URL は Pico W 自身の静的配信</strong></p>
 <p>（<code>http://&lt;pico-ip&gt;:8080/img_room.html</code>）を使います。接続設定は不要です。</p>
-<div class="warnbox">⚠️ <strong>ただし A2.1 の制約がそのまま効きます</strong>: Pico 直結の http はセキュアコンテキストでないため、WebCrypto/OPFS が使えず <strong>部屋作成・ログインは動作しません</strong>（アプリが画面上に警告を出します）。Pico 版を実運用するには、LAN 内の別マシン（PC/NAS/Raspberry Pi）に https リバースプロキシを置き、Pico を https で噛ませてください:<br><br>```bash<br>caddy reverse-proxy --from :8443 --to &lt;pico-ip&gt;:8080<br># 各端末からは https://&lt;proxy-ip&gt;:8443/img_room.html を開く（静的+ws ともプロキシ経由）<br>```</div>
+<div class="warnbox">⚠️ <strong>ただし A2.1 の制約がそのまま効きます</strong>: Pico 直結の http はセキュアコンテキストでないため、WebCrypto/OPFS が使えず <strong>部屋作成・ログインは動作しません</strong>（アプリが画面上に警告を出します）。Pico 版を実運用するには、LAN 内の別マシン（PC/NAS/Raspberry Pi）に https リバースプロキシを置き、Pico を https で噛ませてください:<br><br>```bash<br>caddy reverse-proxy --from &lt;proxy-ip&gt;:8443 --to &lt;pico-ip&gt;:8080 --disable-redirects<br># 各端末からは https://&lt;proxy-ip&gt;:8443/img_room.html を開く（静的+ws ともプロキシ経由）<br>```</div>
 <h3><span class="tally">B1</span>Kaluma のフラッシュ</h3>
 <p><a href="https://kalumajs.org/">Kaluma 公式サイト</a> から Pico W（または Pico2 W）用の <code>.uf2</code> をダウンロードし、</p>
 <p>BOOTSEL ボタン押しっ放しで USB 接続 → ストレージにコピーしてフラッシュ。</p>

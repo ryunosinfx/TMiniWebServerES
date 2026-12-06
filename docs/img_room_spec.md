@@ -1941,3 +1941,17 @@ APP_VER 2.42。
 - **受信ページの QR 再表示**: 受信完了時 `location.href` そのものを qrcode.es.min.js（fetch+Blob URL で model 追加 export の data:URL と同一手口）で canvas 描画→**PNG dataURL を img 表示**（＋`<name>.qr.png` DL）。読み取り側は同じ URL を開く＝同じ挙動（e モードなら復号から）。
 - **CLI**: `--name <fn>` `--pass [pw]` `--no-pass` 追加、URL 長検査 2900 字、--quiet でも `URL (copy):` 行は出力。
 - e2e img-ca.mjs 20 検査化: 名前反映 DL（myca.crt/enc.crt）、表示 QR 復号＝location.href 完全一致（d/e 両モード）、CLI 非 TTY 既定でプロンプト無し d モード、`--pass pw123` で e モード、誤 pass 拒否→正 pass 受信・DL。静的サーバー自動起動フォールバック内蔵。
+
+
+## §77（追加・docs 修正）: Caddy ガイドの `--from :8443` が平文 HTTP になっていた不具合（実測）
+
+### 報告
+- ユーザーが `caddy reverse-proxy --from :8443 --to 127.0.0.1:8080` を実行、CA 登録済み Firefox で「SSL received a record that exceeded the maximum permissible length」。
+
+### 実測診断（caddy v2.11.9・本番と同一コマンド）
+- `--from :8443`（**host/IP 部なし**）は automatic HTTPS の発動条件を満さず、Caddy は該当ポートを**平文 HTTP** で配信（`http:// → 200`、`https:// → wrong version number`＝Firefox メッセージと同一症状）。CA 信頼設定では解決しない（TLS が成立していない）。
+- `--from <IP>:8445` にすると internal CA（`Caddy Local Authority`）で https 化し `https → 200`、`/ws/chat/*` の **101 Switching Protocols 透過**も確認。ただし既定で :80 に HTTP→HTTPS 中継を立てるため非 root では `listen tcp :80: permission denied` で起動失敗 → **`--disable-redirects` が非 root 必須**。
+
+### ガイド修正（正しい一行）
+- `caddy reverse-proxy --from <LAN-IP>:8443 --to 127.0.0.1:8080 --disable-redirects`
+- 反映: Setup.md A2.1（注記コメント）・A2.3・A3（落とし穴段落）・A5 引用、landing.html H2 pre.cmd+C 節 warnbox+注記、landing-pico2.html warnbox、CertTrust.md トラブル表新行（症状テキスト一致）+XDG_DATA_HOME 補足 → setup.html/CertTrust.html 再生成。実コマンドの `--from :8443` 残存 0（説明文中の言及のみ）。

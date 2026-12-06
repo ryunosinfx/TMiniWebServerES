@@ -12,7 +12,7 @@ ImageRoom を LAN の https/wss で使うと、初回は**サーバーの証明�
 | [Caddy](https://caddyserver.com/) リバースプロキシ（Setup.md A2.1/A3） | Caddy が自動生成する **internal CA 署名的証明書**（IP ホスト用も発行可） | Caddy **ルート CA 1 本**（`root.crt`）。以後 Caddy が出す証明書はすべて無設定で通る |
 | `SampleServerTLS.js`（Setup.md A2.2） | **オレオレ（自己署名）証明書**。SAN にその機械の LAN IPv4 全て・有効 825 日（iOS 上限） | サーバー 1 台につき**その証明書 1 本**（`imgrm.crt`） |
 
-- Caddy の CA ファイル（Linux 既定）: `~/.local/share/caddy/pki/authorities/local/root.crt`（同期用 `root.key` は**サーバーから絶対持ち出さない**）
+- Caddy の CA ファイル（Linux 既定）: `~/.local/share/caddy/pki/authorities/local/root.crt`（同期用 `root.key` は**サーバーから絶対持ち出さない**）（`$XDG_DATA_HOME/caddy/...` で格納場所を変更可）
 - TLS 版のファイル: `TMiniWebServerES/certs/imgrm.crt`（公開鍵証明書のみ配布して可。`imgrm.key` は private）
 - 配布は `scp`・USB・AirDrop など。**https 上で配ると鶏と卵になるので注意**（まず http 中継外の手段、または Caddy なら `http://<LAN-IP>:8080` の平文サーバーで配ってもよい）
 
@@ -93,6 +93,7 @@ curl -vI https://<LAN-IP>:8443/img_room.html
 
 | 症状 | 原因 | 対処 |
 |---|---|---|
+| Firefox「**SSL received a record that exceeded the maximum permissible length**」（curl: wrong version number） | Caddy の `--from :8443` に **host/IP 部がなく、そのポートが平文 HTTP 配信**になっている（TLS 以前の問題） | `--from <LAN-IP>:8443` と host を明記＋`--disable-redirects`（A2.1/A3）。`curl -v http://<ip>:8443/` で 200 が返れば平文 HTTP の証左 |
 | `NET::ERR_CERT_AUTHORITY_INVALID` が消えない | 信頼導入ストア違い（ユーザー vs システム / Firefox 独自） | 2.1 は `certlm.msc`（ローカルマシン）で再導入、Firefox は 2.5 |
 | https は開けるのに **wss だけ失敗** | 一時例外では ws が通らないブラウザがある／SAN に IP が無い | 恒久信頼へ変更。`--regen`（TLS 版）や Caddy 再起動で SAN 更新後、**再信頼** |
 | iOS で証明書タップ後に何も開けない | 「証明書信頼設定」の完全信頼 ON 忘れ | 2.3 の 2 を実行 |
