@@ -75,6 +75,20 @@ caddy reverse-proxy --from :8443 --to 127.0.0.1:8080
 - GitHub Pages 経由なら https が既定なので、接続先だけ `wss://<LAN-IP>:8443`（A3）にします。
 - 端末では初回に Caddy の自己証明書を信頼設定してください（http://localhost 開発は常に OK）。
 
+### A2.2 Caddy なしの直接 https/wss（SampleServerTLS.js・オレオレ証明書）
+
+リレー本体（SampleServer.js）は無変更のまま、**TLS 版を横に**用意しました。起動するとオレオレ証明書を自動生成し（SAN にその機械の LAN IPv4 を全て・有効 825 日＝iOS 上限）、同じポートで https 静的配信 + wss を提供します。
+
+```bash
+cd TMiniWebServerES && node SampleServerTLS.js 8443   # 既存 certs/ は再利用。--regen で再生成
+# アプリ URL: https://<LAN-IP>:8443/img_room.html    ← 静的と wss が同一ポート・同一信任
+```
+
+1. 各端末のブラウザで初めて `https://<LAN-IP>:8443/` を開き、「信頼しないで続行」→証明書を確認して信頼設定（または OS の証明書信頼設定に入れる）
+2. それだけで `wss://<LAN-IP>:8443/ws/chat/<roomId>` も同じ信任で通ります（https ページなのでセキュアコンテキスト条件も満たします）
+3. LAN アドレスが変わったら `--regen`（SAN 更新）。openssl が必要（Ubuntu/RasPi OS 標準）
+4. アプリは **v2.42 から ws 接続先を LAN アドレスに限定**します（192.168.x / 10.x / 172.16-31.x / 169.254.x / *.local / *.lan / localhost。wss 初回失敗時はオレオレ証明書の信頼案内トーストを表示）
+
 ### A3. wss 終端を 1 行（Caddy の例）
 
 ```bash
@@ -113,6 +127,7 @@ systemctl --user enable --now imgroom   # または /etc/systemd/system に置�
   `ws://<LAN-IP>:8080`（Pages 経由なら `wss://<LAN-IP>:8443`）を入力して **適用**。
   設定は端末に保存され、以降の部屋作成/参加で使われます。
 - ダイアログに併記される **QR（内容 `TMIWS1:<アドレス>`）をスマホのログイン画面のスキャンカメラで読み込む**と同じ設定が即反映します。
+- **v2.42（§71）**: 接続先は LAN アドレス限定（`CFG.WS_LAN_ONLY`、user_settings で `false` にすると解除）。LAN 外はエラートーストで拒否されます
 - リンク配布でも伝わります: `#部屋名:b64url(wsアドレス)` 形式（§42）。
 - **サイト既定**ボタンは「アプリと同じ origin（http://…:8080 配置時の同一 origin）」に戻ります。
 - 部屋パスワードの認証ソルトは**月次で自動切替**（月末をまたいだセッションは再ログインになります）。

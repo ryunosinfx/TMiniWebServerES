@@ -15,7 +15,7 @@ import { ImgProc, SliceCache } from '../img_proc.js';
 import { QRTool } from '../qr_tool.js';
 import { QRScan } from '../qr_scan.js';
 import { Toggle, Badge, Toast, useLabel } from '../widgets.js';
-import { CFG, STORAGE, ridOf, qrPack, qrUnpack, IR, QR_PREFIX, WS_PREFIX, getWsBase, setWsBase, wsNorm, claimMake, claimParse } from './ir_const.js';
+import { CFG, STORAGE, ridOf, qrPack, qrUnpack, IR, QR_PREFIX, WS_PREFIX, getWsBase, setWsBase, wsLanOk, wsNorm, claimMake, claimParse } from './ir_const.js';
 import { Protocol } from './ir_protocol.js';
 import { RoomSession } from './room_session.js';
 import { Hibernate } from './hibernate.js';
@@ -66,7 +66,9 @@ export class RoomApp {
 		setWsBase(this.cfg.WSBASE || ''); // v2.4 §28: WS ベース URL（既定=このサイト）
 		// v2.15 §42: リンクによる WebSocket 接続設定（#部屋名:b64url(ws)）。別ドメインの既存設定があれば確認して上書き
 		const hw = RoomApp.hashWs();
-		if (hw) {
+		if (hw && this.cfg.WS_LAN_ONLY && !wsLanOk(hw)) { // §71: LAN 外 ws リンクは適用しない
+			this._lanWarn = t('msg.ws.notlan'); // シェル生成後 Toast（mkShell 次行で表示）
+		} else if (hw) {
 			const cur = wsNorm((this.cfg && this.cfg.WSBASE) || '');
 			if (!cur || cur === hw || confirm(t('msg.ws.confirm', { from: cur, to: hw }))) {
 				setWsBase(hw);
@@ -77,6 +79,10 @@ export class RoomApp {
 		I18N.onChange = () => this.redraw(); // §11 言語変更で全 UI 即時再描画
 		this.setCssVars();
 		this.mkShell();
+		if (this._lanWarn) {
+			Toast(this._lanWarn);
+			this._lanWarn = null;
+		}
 		this.sweepOnce(); // §9.8 起動時スイープ（lastSweep 判定）
 		Vw.ael(window, 'beforeunload', () => AppSettings.flush()); // §11 書き戻し flush
 		// 一時退避（追加仕様 v1.3 §15.8）: リロード後は localStorage の退避条目（5 分以内）から自動復帰
@@ -1136,6 +1142,10 @@ export class RoomApp {
 				return;
 			}
 			const norm = raw ? wsNorm(raw) : '';
+			if (norm && this.cfg.WS_LAN_ONLY !== false && !wsLanOk(norm)) { // §71: LAN 外拒否
+				Toast(t('msg.ws.notlan'));
+				return;
+			}
 			inp.value = norm;
 			setWsBase(norm);
 			this.cfg.WSBASE = norm;
@@ -1554,6 +1564,7 @@ export class RoomApp {
 			this.forcedMsg = 'msg.srv.kicked';
 			this.forcedLogout(rid);
 		});
+		ctx.session.on('certHint', () => Toast(t('msg.ws.cert'))); // v2.42 §71: 初回 wss 失敗→証明書信頼案内
 		ctx.session.on('monthExpire', () => { // §6.7 UTC 月境界
 			this.forcedMsg = 'msg.month.expire';
 			this.forcedLogout(rid);
@@ -2834,6 +2845,10 @@ export class RoomApp {
 				return;
 			}
 			const norm = raw ? wsNorm(raw) : '';
+			if (norm && this.cfg.WS_LAN_ONLY !== false && !wsLanOk(norm)) { // §71: LAN 外拒否
+				Toast(t('msg.ws.notlan'));
+				return;
+			}
 			winp.value = norm;
 			setWsBase(norm);
 			this.cfg.WSBASE = norm;

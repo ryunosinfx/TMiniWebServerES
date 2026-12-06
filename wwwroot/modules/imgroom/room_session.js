@@ -323,7 +323,12 @@ export class RoomSession {
 	_onWSClose(o) {
 		this._st.online = F;
 		if (o && o.intentional) return; // leave() 由来
-		if (!this._everOnline) { // v2.29 §56: 初回接続不能（open 履歴なし）→ 通知（WSClient の再試行連鎖は継続）
+		if (!this._everOnline) {
+			if (this.ws && String(this.ws.url || '').startsWith('wss:') && !this._certHinted) { // §71: オレオレ wss 初回失敗→信頼設定案内（1 度だけ）
+				this._certHinted = T;
+				this._emit('certHint', N);
+			}
+			// v2.29 §56: 初回接続不能（open 履歴なし）→ 通知（WSClient の再試行連鎖は継続）
 			this._emit('close', { unreach: 1 });
 			this._snap();
 			return;

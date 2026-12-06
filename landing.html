@@ -199,6 +199,9 @@ npm run server        # 0.0.0.0:8080 で静的配信 + WebSocket 中継が起動
 		<pre class="cmd">curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - &amp;&amp; sudo apt install -y nodejs</pre>
 		<p>アプリと ws を <b>https（セキュアコンテキスト）</b>で配信するため、Caddy を 1 行で導入して :8443 で https 化します（C 節の警告参照）:</p>
 		<pre class="cmd">sudo apt install -y caddy &amp;&amp; caddy reverse-proxy --from :8443 --to 127.0.0.1:8080</pre>
+		<p>Caddy を使わず <b>https/wss を直接</b>出すなら同梱の TLS 版（オレオレ証明書を自動生成・SAN にその機械の LAN IP を全て込み。ブラウザで <code>https://&lt;LAN-IP&gt;:8443/</code> を一度信頼すれば wss も同じ信任で通ります）:</p>
+		<pre class="cmd">cd TMiniWebServerES &amp;&amp; node SampleServerTLS.js 8443</pre>
+		<p>※ v2.42 以降、アプリの ws 接続先は LAN アドレス限定です（192.168.x・10.x・172.16-31.x・*.local 等）。証明書詳細は <a href="./Setup.md">Setup.md A2.2</a>。</p>
 	</div>
 	<div class="step"><b class="num">3</b><h3><span class="tally">H3</span>ファイアウォール・自動起動・検証（Debian 系共通）</h3>
 		<pre class="cmd">sudo ufw allow 8080/tcp &amp;&amp; sudo ufw allow 8443/tcp</pre>

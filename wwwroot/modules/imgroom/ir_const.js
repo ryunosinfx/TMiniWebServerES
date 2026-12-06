@@ -9,6 +9,7 @@ export const CFG = {
 	GRID_COLS: 4,
 	GRID_ROWS: 8,
 	SLIDE_MS: 3000, // v1.8 §22: スライドショーの 1 枚あたり表示 ms
+	WS_LAN_ONLY: true, // v2.42 §71: ws 接続先は LAN アドレス限定（user_settings で無効化可）
 
 	THUMB_PX: 64, // 表示サイズ（v1.6 §20: ピッカーで 32/64/96/128 選択可・user_settings 永続）
 	THUMB_BASE_PX: 128, // サムネイル生成・交換・シートコマの基準一辺（v1.6 §20: contain 正方形。小さい画像は長辺 128 まで拡大）
@@ -54,7 +55,7 @@ export const CFG = {
 // フレーム種別（仕様 §8.2 表と一致）
 export const IR = {
 	APP_NAME: 'ImageRoom', // v2.27 §54: ヘルプ表示（アプリ名・バージョンは spec ステータスと同期して更新）
-	APP_VER: '2.41', // spec ステータス行と同期
+	APP_VER: '2.42', // spec ステータス行と同期
 	W: 'W', // 参加要求（認証前可）
 	O: 'O', // 認証採決
 	C: 'C', // 部屋設定通知
@@ -116,6 +117,26 @@ export const wsNorm = raw => { // http→ws / https→wss。ws(s) はそのま�
 		return (p + '//' + u.host + u.pathname).replace(/\/+$/, '');
 	} catch (e) {
 		return '';
+	}
+};
+// v2.42 §71: システム特性上 ws サーバーは LAN 内（オレオレ wss 前提）。接続先 host の LAN 判定
+export const isLanHost = h => {
+	h = String(h || '').toLowerCase().replace(/^\[|\]$/g, '');
+	if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.lan')) return true;
+	const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+	if (m) {
+		const a = +m[1], b = +m[2];
+		return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31);
+	}
+	if (/^f[cd][0-9a-f]{2}:/i.test(h)) return true; // IPv6 ULA fc00::/7
+	if (/^fe[89ab][0-9a-f]:/i.test(h)) return true; // IPv6 link-local fe80::/10
+	return false; // ホスト名は .local/.lan（mDNS の LAN 前提）のみ可
+};
+export const wsLanOk = base => {
+	try {
+		return isLanHost(new URL(base).hostname);
+	} catch (e) {
+		return false;
 	}
 };
 export const wsUrl = rid => `${getWsBase()}/ws/chat/${rid}`;

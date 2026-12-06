@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.41
+- ステータス: ドラフト v2.42
 - 日付: 2026-11-10
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -1867,3 +1867,23 @@ APP_VER 2.39。
 - テスト: img-spec に `fitCentered`（画像中心と枠中心の差 ≤2px）/ `fitNoScroll`（`scrollWidth/Height ≤ client+1`）追加。
 
 APP_VER 2.41。
+
+
+## §71（v2.42 追加）: LAN 限定 ws + オレオレ証明書 TLS サーバー（SampleServerTLS.js）
+
+### 要求
+- システム特性上 ws サーバーは LAN 内である必要がある。オレオレ証明書に対応したバージョンにする。現状のサーバー実装とは別に TLS 対応版を横に作る（SampleServer.js/TMiniWebServerES.js は無変更の約束は継続）。
+
+### サーバー（新ファイル TMiniWebServerES/SampleServerTLS.js）
+- `net.createServer(handler)` を `tls.createServer(opts, handler)` に**実行時差し替え**して同一の中継（静的 + /ws/chat/<roomId> のグローバル配線）を https/wss で提供。既存サーバーファイルは無変更。
+- 起動時にオレオレ証明書を自動生成（openssl req -x509、RSA-2048/SHA-256、**825 日**=iOS 系上限、SAN=loopback+実在 LAN IPv4 全て+hostname(.local)）。LAN 地址変更/残 30 日未満で自動再生成、`--regen` 手動。certs/imgrm.{key,crt}（key 0600）。
+- 使用: `(cd TMiniWebServerES && node SampleServerTLS.js [port=8443] [--regen])`。https 静的と同一 origin/port の wss なので、**ブラウザで一度証明書を信頼すれば wss も通る**（＝オレオレ対応の運用形）。https なのでセキュアコンテキスト条件も満たす（§65 の LAN http 問題の正攻解決）。
+
+### クライアント（LAN ゲート + 証明書ガイド）
+- `CFG.WS_LAN_ONLY=true`、`isLanHost()/wsLanOk()`（ir_const 公開）: RFC1918 + 127/8 + 169.254 + IPv6 ULA/link-local + localhost + `*.local`/`*.lan`。
+- 適用箇所: wsForm 適用 / 表示設定の接続情報（v2.39 §68）/ `#部屋:b64url(ws)` リンク（§42）。LAN 外は `msg.ws.notlan` トーストで拒否（**リンク由来は確認ダイアログ自体出さない**）。user_settings で `WS_LAN_ONLY:false` 解除可。
+- `session.on('certHint')`: 初回接続失敗かつ wss なら一度だけ `msg.ws.cert`（オレオレ信頼手順）を表示（room_app が Toast）。
+- テスト: img-spec §71 `lan71Hosts`（はしけ行列 12 可/7 不可）・`anchorWsNotLan(+Toast)`・§42 系は LAN 内別ホスト（192.168.97.7）へ更新。新規 **img-tls.mjs**（TLS サーバ自前起動 18443、ignoreHTTPSErrors で信頼相当）: tlsStatic200/tlsSecureCtx/tlsSubtle/tlsAuthedA/B（wss 投票認証 e2e 2 端末）/tlsPeers/wsNotLan(+Unchanged)/wsLanAccept/wsCfgBack/tlsPageErrors の 11 検査。
+- docs: Setup.md A2.2（TLS 版手順）と A5（LAN 限定）、landing H2 に TLS 版ワンライナー（📋 コピー対応済み）。
+
+APP_VER 2.42。

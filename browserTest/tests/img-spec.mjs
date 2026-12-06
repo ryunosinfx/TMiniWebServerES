@@ -1597,7 +1597,7 @@ await A.waitForTimeout(500);
 ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 {
 	const ws1 = Buffer.from('ws://127.0.0.1:8080').toString('base64url'),
-		ws2 = Buffer.from('ws://elsewhere.invalid:9999').toString('base64url'),
+		ws2 = Buffer.from('ws://192.168.97.7:9999').toString('base64url'), // v2.42 §71: LAN 内別ホスト（LAN 外はゲートで拒否）
 		readWs = pg => pg.evaluate(async () => {
 			const m = await import('/modules/imgroom/ir_const.js');
 			return m.getWsBase();
@@ -1626,13 +1626,28 @@ ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 	WB2.on('dialog', d => d.accept());
 	await WB2.goto(BASE + '/img_room.html#anchorx3:' + ws2); // 確認 OK → 上書き
 	await WB2.waitForSelector('.ir-frm input[name="ir-nm"]', { timeout: 10000 });
-	ck('anchorWsOver', (await readWs(WB2)) === 'ws://elsewhere.invalid:9999');
+	ck('anchorWsOver', (await readWs(WB2)) === 'ws://192.168.97.7:9999');
 	await WB2.evaluate(async () => { // 後始末（この文脈の既定に戻す）
 		const m = await import('/modules/imgroom/ir_const.js'),
 			a = await import('/modules/app_settings.js');
 		m.setWsBase('');
 		await a.AppSettings.set('WSBASE', '');
 	});
+	{ // v2.42 §71: LAN 外 ws の #アンカーは無視（確認も出ない）+ Toast
+		const wsBad = Buffer.from('ws://elsewhere.invalid:9999').toString('base64url');
+		const WB3 = await WB.context().newPage();
+		let asked3 = false;
+		WB3.on('dialog', d => {
+			asked3 = true;
+			d.dismiss();
+		});
+		await WB3.goto(BASE + '/img_room.html#anchorx4:' + wsBad);
+		await WB3.waitForSelector('.ir-frm input[name="ir-nm"]', { timeout: 10000 });
+		await WB3.waitForTimeout(900);
+		ck('anchorWsNotLan', !asked3 && (await readWs(WB3)) === BASE.replace(/^http/, 'http'), await readWs(WB3)); // site default（origin）に留まる
+		ck('anchorWsNotLanToast', await WB3.evaluate(() => [...document.querySelectorAll('.ir-toast')].some(e => (e.textContent || '').includes('LAN'))));
+		await WB3.close();
+	}
 	await WB2.close();
 	await WB.close();
 }
@@ -2413,6 +2428,13 @@ ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 			&& AuthChallenge.saltNormal(Date.UTC(2027, 0, 1)) === '202701'
 			&& AuthChallenge.saltNormal(Date.UTC(2028, 1, 29, 23, 59, 59)) === '202802'
 			&& AuthChallenge.saltNormal(Date.UTC(2028, 2, 1)) === '202803';
+	}));
+	ck('lan71Hosts', await T69.evaluate(async () => { // v2.42 §71: ws 接続先 LAN 判定（はしけ含む）
+		const { isLanHost } = await import('/modules/imgroom/ir_const.js');
+		const yes = ['192.168.2.14', '10.1.2.3', '172.16.0.1', '172.31.255.255', '127.0.0.1', '169.254.8.9',
+			'localhost', 'nas.local', 'sh.lan', 'fc00::1', 'fd12:3456::7', 'fe80::1'];
+		const no = ['8.8.8.8', 'example.com', '172.15.0.1', '192.167.1.1', '100.64.0.1', '', 'http://192.168.1.1'];
+		return yes.every(isLanHost) && no.every(h => !isLanHost(h));
 	}));
 	ck('mo69Plan', await T69.evaluate(async () => { // 距離>24.8日→日次再計測、以内→実タイマ。ms は常に安全域
 		const { RoomSession } = await import('/modules/imgroom/room_session.js');

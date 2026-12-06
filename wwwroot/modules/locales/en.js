@@ -153,6 +153,8 @@ export default {
 	'msg.tag.limit': 'Max 16 tags per image',
 	'lbl.meta.sha': 'SHA256',
 	'lbl.qr.scan.url': 'Scanning opens ImageRoom in the browser with the room name prefilled (join screen). The WebSocket endpoint setting is carried too (a confirmation dialog appears if a different-domain setting already exists). A room password is still required to join.',
+	'msg.ws.notlan': 'The WebSocket server must be on the LAN. Use a 192.168.x / 10.x / 172.16-31.x / 169.254.x / *.local address (self-signed wss via SampleServerTLS.js)', // v2.42 §71
+	'msg.ws.cert': 'wss connection failed — the self-signed certificate is not trusted yet. Open https://<server>:<port>/ in the browser, trust the certificate, then reload', // v2.42 §71
 	'msg.ws.confirm': 'This link points WebSocket endpoint "%to". Overwrite current setting "%from"?',
 	'lbl.qr.pw.always': 'Also show the password QR code',
 	'lbl.qr.scan.pw': 'Reading via "Scan QR" on the join screen prefills BOTH the room name and the password. A phone camera shows the text "TMIWR1:room:password" (pasting it into the password field is auto-detected).',
