@@ -1,16 +1,19 @@
 // tools/caddy_ca_qr.mjs — Caddy root.crt を端末へ届ける QR 生成器（spec §75）
 //
 // 流れ:
-//   root.crt(PEM) --deflateRaw--> base64url --> URL 文字列 "<base>#d=<payload>"
-//   → このリポジトリの受け取りページ wwwroot/landing-ca.html が # を開いて root.crt として DL できる
+//   root.crt(PEM) --deflateRaw--> [passphrase があれば AES-256-GCM (PBKDF2) 暗号化]
+//   --> base64url --> URL 文字列 "<base>#<d|p|e>=<payload>&n=<b64url(filename)>"
+//   → このリポジトリの受け取りページ wwwroot/landing-ca.html が # を開いて指定名（既定 root.crt）で DL できる
 //   → このスクリプトは同じ URL の QR をコマンドライン（半角ブロック文字）に描画する
 //
 // 使い方:
-//   node tools/caddy_ca_qr.mjs                       # 既定の Caddy root.crt + LAN IP 自動検出
-//   node tools/caddy_ca_qr.mjs --crt <path> --base <url> [--level L|M|Q|H] [--plain] [--png out.png] [--quiet]
+//   node tools/caddy_ca_qr.mjs                       # 既定の Caddy root.crt + LAN IP 自動検出（対話で passphrase 任意）
+//   node tools/caddy_ca_qr.mjs --crt <path> --base <url> [--level L|M|Q|H] [--plain]
+//        [--pass [pw]] [--no-pass] [--name <filename>] [--png out.png] [--quiet]
 //
 // 注意: 載せるのは公開証明書のみ（root.key / imgrm.key は絶対に入れない）。
 // QR 内のフラグメントはサーバーへ送信されない（ブラウザ側だけで見える）。
+// passphrase 併用時は e モード（PBKDF2-SHA256 150000 反復 + AES-256-GCM）。受け取り側で入力。
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -22,7 +25,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PAGE = 'wwwroot/landing-ca.html'; // 受け取りページ（静的配信なら /landing-ca.html）
 
 const argv = process.argv.slice(2);
-const opt = { level: 'L', quiet: false, plain: false };
+const opt = { level: 'L', quiet: false, plain: false, name: 'root.crt' };
 for (let i = 0; i < argv.length; i++) {
 	const a = argv[i];
 	if (a === '--crt') opt.crt = argv[++i];
@@ -31,8 +34,15 @@ for (let i = 0; i < argv.length; i++) {
 	else if (a === '--png') opt.png = argv[++i];
 	else if (a === '--plain') opt.plain = true;
 	else if (a === '--quiet') opt.quiet = true;
+	else if (a === '--name') opt.name = argv[++i];
+	else if (a === '--no-pass') opt.noPass = true;
+	else if (a === '--pass') {
+		const nx = argv[i + 1];
+		if (nx !== undefined && !nx.startsWith('--')) opt.pass = argv[++i];
+		else opt.pass = ''; // 空文字 = 対話で尋ねる
+	}
 	else if (a === '--help' || a === '-h') {
-		console.log('usage: node tools/caddy_ca_qr.mjs [--crt <path>] [--base <url>] [--level L|M|Q|H] [--plain] [--png <out.png>] [--quiet]');
+		console.log('usage: node tools/caddy_ca_qr.mjs [--crt <path>] [--base <url>] [--level L|M|Q|H] [--plain] [--pass [pw]] [--no-pass] [--name <filename>] [--png <out.png>] [--quiet]');
 		process.exit(0);
 	} else {
 		console.error('unknown arg:', a);
@@ -68,13 +78,55 @@ if (!opt.base) {
 	}
 	opt.base = `http://${ip}:8080/landing-ca.html`; // wwwroot 直下の静的配信前提
 }
-// 3) payload: deflate+base64url（既定）/ 生 PEM の base64url（--plain）
-const mode = opt.plain ? 'p' : 'd';
+// 3) passphrase: --pass <pw> / --pass（対話）/ TTY なら任意で尋ねる / --no-pass でスキップ
+const askHidden = q => new Promise(res => {
+	process.stdout.write(q);
+	const si = process.stdin;
+	let inp = '';
+	si.setRawMode(true);
+	si.resume();
+	const on = d => {
+		for (const c of d) {
+			if (c === 13 || c === 10) {
+				si.setRawMode(false);
+				si.pause();
+				si.removeListener('data', on);
+				process.stdout.write('\n');
+				res(inp);
+				return;
+			} else if (c === 3) {
+				si.setRawMode(false);
+				process.exit(130);
+			} else if (c === 127 || c === 8) inp = inp.replace(/.$/, '');
+			else if (c >= 32 && c < 127) inp += String.fromCharCode(c);
+		}
+	};
+	si.on('data', on);
+});
+if (opt.pass === undefined) {
+	if (!opt.noPass && process.stdin.isTTY) opt.pass = await askHidden('passphrase（任意・Enter でスキップ）: ');
+	else opt.pass = '';
+} else if (opt.pass === '') opt.pass = await askHidden('passphrase: ');
+// payload: deflate →（pass あれば AES-256-GCM）→ base64url。name は b64url で &n= に
+const mode0 = opt.plain ? 'p' : 'd';
 const packed = opt.plain ? der0 : zlib.deflateRawSync(der0, { level: 9 });
-const b64u = packed.toString('base64url');
-const url = `${opt.base}#${mode}=${b64u}`;
-if (b64u.length > 2600) {
-	console.error('payload too long for one QR (' + b64u.length + ' chars). Use a smaller cert or --base short url.');
+let mode = mode0,
+	final = packed;
+if (opt.pass) {
+	mode = 'e';
+	const salt = crypto.randomBytes(16),
+		iv = crypto.randomBytes(12),
+		key = crypto.pbkdf2Sync(opt.pass, salt, 150000, 32, 'sha256'),
+		ci = crypto.createCipheriv('aes-256-gcm', key, iv),
+		ct = Buffer.concat([ci.update(packed), ci.final(), ci.getAuthTag()]);
+	final = Buffer.concat([salt, iv, ct]);
+}
+const b64u = final.toString('base64url');
+const safeName = String(opt.name).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 80) || 'root.crt',
+	nameB = Buffer.from(safeName, 'utf8').toString('base64url');
+const url = `${opt.base}#${mode}=${b64u}&n=${nameB}`;
+if (url.length > 2900) {
+	console.error('URL too long for one QR (' + url.length + ' chars). Use a smaller cert or shorter --base.');
 	process.exit(2);
 }
 // 4) QR 符号化: 実装はアプリと同じ qrcode.es.min.js（data: URL で model を追加 export）
@@ -185,7 +237,7 @@ try {
 	x5 = new crypto.X509Certificate(der0);
 } catch { /* 非 X.509 でも DL は通す */ }
 if (!opt.quiet) {
-	console.log('cert     :', crtPath, `(${der0.length} B PEM → ${mode === 'd' ? 'deflate ' + packed.length + ' B' : 'raw'} → b64url ${b64u.length})`);
+	console.log('cert     :', crtPath, `(${der0.length} B PEM → ${mode === 'p' ? 'raw' : 'deflate ' + packed.length + ' B'}${opt.pass ? ' → AES-256-GCM (PBKDF2 150k)' : ''} → b64url ${b64u.length}) · name=${safeName}`);
 	if (x5) console.log('subject  :', x5.subject.replace(/\n/g, ' '), '\nvalidity :', x5.validFrom, '→', x5.validTo);
 	console.log('PEM SHA-256 (ページ指紋と一致):', crypto.createHash('sha256').update(der0).digest('hex').toUpperCase().match(/../g).join(':'));
 	console.log('QR       :', 'version', Math.round((n - 17) / 4), `(${n}×${n})`, 'level', opt.level, url.length + ' chars');

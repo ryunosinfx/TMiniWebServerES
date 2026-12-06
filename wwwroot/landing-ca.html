@@ -52,8 +52,9 @@ footer { color:var(--mut); font-size:.85em; margin-top:28px; }
 	<div class="card">
 		<h2>QR/リンクの作り方（サーバー側・1 コマンド）</h2>
 		<pre>cd &lt;リポジトリ&gt; &amp;&amp; node tools/caddy_ca_qr.mjs
-# 既定: ~/.local/share/caddy/pki/authorities/local/root.crt を deflate+b64url にして
+# 既定: ~/.local/share/caddy/pki/authorities/local/root.crt を deflate+b64url（DL 名 root.crt）にして
 # このページ（wwwroot/landing-ca.html）へのリンクを出力し、端末に QR を描画します。
+# passphrase 付き: --pass &lt;pw&gt;（省略時対話・Enter でスキップ）  名前変更: --name myca.crt
 # Pages 経由で配るなら: node tools/caddy_ca_qr.mjs --base https://&lt;user&gt;.github.io/TMiniWebServerES/wwwroot/landing-ca.html</pre>
 	</div>
 	<footer>ImageRoom · root.crt 受取ページ · 証明書（公開鍵）のみを運びます。root.key / imgrm.key は絶対に載せないでください</footer>
@@ -194,58 +195,143 @@ const b64u = s => {
 	for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
 	return u8;
 };
-const fmt = n => n.toLocaleString('ja-JP') + ' bytes',
-	esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+const ITER = 150000, // CLI 側 PBKDF2-SHA256 と一致させる
+	fmt = n => n.toLocaleString('ja-JP') + ' bytes',
+	esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+function parseHash() {
+	const h = (location.hash || '').replace(/^#/, '');
+	if (!h) return null;
+	const o = {};
+	for (const kv of h.split('&')) {
+		const i = kv.indexOf('=');
+		if (i > 0) o[kv.slice(0, i)] = kv.slice(i + 1);
+	}
+	return (o.d || o.p || o.e) ? o : null;
+}
+async function decompress(raw) { // d/e の中身は deflate-raw
+	if (typeof DecompressionStream === 'function') try {
+		const ds = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw')),
+			buf = await new Response(ds).arrayBuffer();
+		return new Uint8Array(buf);
+	} catch (e) { /* fallthrough: 内蔵 inflate */ }
+	return inflateRaw(raw);
+}
+async function decryptEnv(env, pass) { // salt16|iv12|ct+tag（AES-256-GCM / PBKDF2）
+	if (!window.crypto || !crypto.subtle) throw new Error('passphrase 解除には https（secure context）が必要です');
+	const pbk = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']),
+		key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: env.slice(0, 16), iterations: ITER, hash: 'SHA-256' },
+			pbk, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+	return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: env.slice(16, 28) }, key, env.slice(28)));
+}
+// 同一挙動 QR: 現在の location.href（フラグメント込み）を QR PNG として画面表示
+async function drawQr(host, name) {
+	host.textContent = 'QR 生成中…';
+	try {
+		const src = await (await fetch('./modules/qrcode.es.min.js')).text(),
+			blob = new Blob([src + '\nexport { QRCodeModel, QRErrorCorrectLevel, QRCodeLimitLength };'], { type: 'text/javascript' }),
+			mod = await import(URL.createObjectURL(blob)),
+			text = location.href,
+			ECL = mod.QRErrorCorrectLevel.L,
+			caps = mod.QRCodeLimitLength;
+		let model = null;
+		for (let tN = 1; tN <= 40; tN++) {
+			if (caps[tN - 1][0] < text.length) continue;
+			model = new mod.QRCodeModel(tN, ECL);
+			model.addData(text);
+			model.make();
+			break;
+		}
+		if (!model) throw new Error('この URL は長すぎて QR になりません');
+		const n = model.getModuleCount(),
+			S = 3,
+			MG = 4,
+			W = (n + MG * 2) * S,
+			c = document.createElement('canvas');
+		c.width = c.height = W;
+		const ctx = c.getContext('2d');
+		ctx.fillStyle = '#fff';
+		ctx.fillRect(0, 0, W, W);
+		ctx.fillStyle = '#000';
+		for (let r = 0; r < n; r++) for (let cc = 0; cc < n; cc++) if (model.isDark(r, cc)) ctx.fillRect((MG + cc) * S, (MG + r) * S, S, S);
+		const png = c.toDataURL('image/png');
+		host.innerHTML = '<img id="qr" src="' + png + '" width="' + W + '" height="' + W + '" alt="同一挙動の QR（この URL そのもの）" style="max-width:100%;image-rendering:pixelated">' +
+			'<p class="sub">この QR はただいま開いた URL（証明書データ込み）そのもの — 他端末で読み取れば同じ受信画面が開きます。' +
+			(passNeeded ? 'passphrase 付きのため読み取り後は入力が必要です。' : '') +
+			' <a id="qrpng" href="' + png + '" download="' + esc((name || 'root.crt') + '.qr.png') + '">⬇ PNG 保存</a></p>';
+	} catch (e) {
+		host.textContent = 'QR 描画に失敗（' + esc(String(e.message || e)) + '）— URL をコピーして共有してください';
+	}
+}
+let passNeeded = false;
 async function main() {
 	const box = document.getElementById('box'),
-		h = (location.hash || '').replace(/^#/, '');
-	if (!h) {
+		q = parseHash();
+	passNeeded = false;
+	if (!q) {
 		box.innerHTML = '<b class="ok">この URL には証明書が含まれていません</b><br>サーバー上で <code>node tools/caddy_ca_qr.mjs</code> を実行し、出力された QR（または URL）から開き直してください。';
 		return;
 	}
-	const m = /^(d|p)=(.+)$/.exec(h);
-	if (!m) {
-		box.innerHTML = '<b class="bad">この URL の形式は分かりません</b>（想定: <code>#d=&lt;base64url&gt;</code> / <code>#p=&lt;base64url&gt;</code>）';
-		return;
-	}
-	let bytes;
+	let name = 'root.crt';
 	try {
-		const raw = b64u(m[2]);
-		if (m[1] === 'd') {
-			bytes = await (async () => {
-				if (typeof DecompressionStream === 'function') try {
-					const ds = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw')),
-						buf = await new Response(ds).arrayBuffer();
-					return new Uint8Array(buf);
-				} catch (e) { /* fallthrough: 内蔵 inflate */ }
-				return inflateRaw(raw); // 旧 Safari 等
-			})();
-		} else bytes = raw;
+		if (q.n) name = new TextDecoder('utf-8').decode(b64u(q.n)) || name;
+	} catch (e) { /* デフォルト名 */ }
+	const finish = async bytes => {
+		const pem = new TextDecoder('utf-8').decode(bytes);
+		if (!pem.startsWith('-----BEGIN CERTIFICATE-----')) {
+			box.innerHTML = '<b class="bad">証明書（PEM）として読めません</b>（先頭 40 文字）: ' + esc(pem.slice(0, 40));
+			return;
+		}
+		let fp = '';
+		if (window.crypto && crypto.subtle) {
+			const d = await crypto.subtle.digest('SHA-256', bytes);
+			fp = [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
+		}
+		box.innerHTML = '<b class="ok">✅ ' + esc(name) + ' を受信しました</b><br>種別: Caddy ルート CA / オレオレ証明書（X.509 PEM）<br>サイズ: ' + fmt(bytes.length) +
+			'<br>SHA-256: <span class="fp">' + (fp || '（指紋は https ページでのみ計算できます）') + '</span><br><br>' +
+			'<button id="dl">⬇ ' + esc(name) + ' をダウンロード</button>' +
+			'<p class="sub">同じ QR を読み取った他端末の指紋と一致するか確認してから、下の表のとおりに信頼設定してください。</p>' +
+			'<h2>同一挙動の QR（この URL）</h2><div id="qrhost"></div>';
+		document.getElementById('dl').addEventListener('click', () => {
+			const a = document.createElement('a');
+			a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/x-x509-ca-cert' }));
+			a.download = name;
+			a.click();
+			setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+		});
+		drawQr(document.getElementById('qrhost'), name);
+	};
+	try {
+		if (q.d) {
+			await finish(await decompress(b64u(q.d)));
+			return;
+		}
+		if (q.p) {
+			await finish(b64u(q.p));
+			return;
+		}
+		// e: passphrase 入力 UI
+		passNeeded = true;
+		const env = b64u(q.e);
+		box.innerHTML = '<b>🔑 passphrase で保護された証明書データを受信</b>（' + esc(name) + '）<br>' +
+			'生成時に設定した passphrase を入力してください（URL・QR 自体には含まれません）。<br><br>' +
+			'<input id="pw" type="password" placeholder="passphrase" style="padding:9px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)">' +
+			' <button id="go">解除して受信</button><div id="perr" class="bad"></div>';
+		const go = async () => {
+			document.getElementById('perr').textContent = '';
+			try {
+				await finish(await decompress(await decryptEnv(env, document.getElementById('pw').value)));
+			} catch (e) {
+				document.getElementById('perr').textContent = '❌ ' + (/OperationError|Decryption failed|bad key|Unsupported( key| algorithm)?|Cannot decrypt/i.test(String(e)) ? 'passphrase が違います（またはデータが壊れています）' : 'passphrase 解除に失敗: ' + String(e.message || e));
+			}
+		};
+		document.getElementById('go').addEventListener('click', go);
+		document.getElementById('pw').addEventListener('keydown', e => {
+			if (e.key === 'Enter') go();
+		});
+		document.getElementById('pw').focus();
 	} catch (e) {
 		box.innerHTML = '<b class="bad">復号に失敗しました</b><br>' + esc(String(e && e.message || e)) + '<br>URL が途中で切れていませんか？（メーラー・SNS は長い URL を切ることがあります）';
-		return;
 	}
-	const pem = new TextDecoder('utf-8').decode(bytes);
-	if (!pem.startsWith('-----BEGIN CERTIFICATE-----')) {
-		box.innerHTML = '<b class="bad">証明書（PEM）として読めません</b>（先頭 40 文字）: ' + esc(pem.slice(0, 40));
-		return;
-	}
-	let fp = '';
-	if (window.crypto && crypto.subtle) {
-		const d = await crypto.subtle.digest('SHA-256', bytes);
-		fp = [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
-	}
-	box.innerHTML = '<b class="ok">✅ root.crt を受信しました</b><br>種別: Caddy ルート CA / オレオレ証明書（X.509 PEM）<br>サイズ: ' + fmt(bytes.length) +
-		'<br>SHA-256: <span class="fp">' + (fp || '（指紋は https ページでのみ計算できます）') + '</span><br><br>' +
-		'<button id="dl">⬇ root.crt をダウンロード</button>' +
-		'<p class="sub">同じ QR を読み取った他端末の指紋と一致するか確認してから、下の表のとおりに信頼設定してください。</p>';
-	document.getElementById('dl').addEventListener('click', () => {
-		const a = document.createElement('a');
-		a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/x-x509-ca-cert' }));
-		a.download = 'root.crt';
-		a.click();
-		setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-	});
 }
 main();
 window.addEventListener('hashchange', main); // 同一文書で # が変わっても再受信

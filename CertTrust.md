@@ -25,8 +25,14 @@ cd <リポジトリ> && node tools/caddy_ca_qr.mjs
 # 既定: ~/.local/share/caddy/pki/authorities/local/root.crt を探し、LAN IP の
 # http://<ip>:8080/landing-ca.html 向けリンクを出力して端末に QR を描画（jsQR 往復検証内蔵）
 # Pages 経由: --base https://<user>.github.io/TMiniWebServerES/wwwroot/landing-ca.html
+# 受け取り名: --name myca.crt（既定 root.crt・名前も QR 内に同封）
+# passphrase: --pass <pw> または --pass で対話（TTY だと何もなければ任意で質問、Enter=なし）
+#             設定時は AES-256-GCM（PBKDF2-SHA256 150000 反復）で暗号化され、
+#             受け取りページで passphrase を入力するまで証明書は取り出せません（e モード・https 必須）
 # PNG 保存: --png ca.png ／ 圧縮しない平文 mode: --plain
 ```
+
+受信ページは受信後、**いま開いた URL（証明書データ込み）そのものを QR PNG として画面表示**します — それを読み取った別端末でも同じ受信画面（同じ挙動）がひらきます。passphrase 付きの場合はその QR にも passphrase は含まれないので、端末間で合言葉を別に共有してください。
 
 ```bash
 # 配布例（Caddy ルート CA を iPad へ）
