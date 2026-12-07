@@ -125,6 +125,21 @@ sudo apt install caddy
 caddy reverse-proxy --from <LAN-IP>:8443 --to 127.0.0.1:8080 --disable-redirects
 ```
 
+`--disable-redirects` は **Caddy v2 の安定版なら 2.0.0 から 2.11 まで全版で通ります**（バイナリ実測）。もし `Error: unknown flag: --disable-redirects` が出るなら、それは安定版 v2 ではないビルド（2.0 公開前の beta/rc・フォーク・再パッケージ）です。まず `caddy version` と `which caddy` を確認し、その場合は次の Caddyfile 法へ — 全 v2 で同じ構成になります（2.0 系の `run` には `--adapter caddyfile` が必要）:
+
+```bash
+cat > ImgrmCaddyfile <<'EOF'
+{
+	auto_https disable_redirects
+	local_certs
+}
+<LAN-IP>:8443 {
+	reverse_proxy 127.0.0.1:8080
+}
+EOF
+caddy run --config ImgrmCaddyfile --adapter caddyfile
+```
+
 **よくある落とし穴（v2.11 で実測）**：`--from :8443`（host 部なし）は automatic HTTPS の対象にならず、そのポートが**平文 HTTP** で配信されます。https で叩いたブラウザ/Firefox には `SSL received a record that exceeded the maximum permissible length`（curl では `wrong version number`）が出ます — 証明書の信頼以前に TLS が成立していないサインです。host/IP を付けると internal CA 名の https になり、`--disable-redirects` を付けると非 root でも張れる :80 中継サーバを諦めて起動します。
 
 [Caddy](https://caddyserver.com/) が自己 CA の TLS 証明書を自動取得します（IP ホスト用も発行可・各端末で初回に Caddy ルート証明書を信頼 → A2.3）。

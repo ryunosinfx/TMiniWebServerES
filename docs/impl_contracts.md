@@ -308,6 +308,7 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// §79 docs: --disable-redirects は v2 全安定版(2.0.0-2.11.9 実測)で有効。unknown flag 報告は beta/rc・フォーク征兆 → caddy version 確認 + Caddyfile 代替(auto_https disable_redirects/local_certs・--adapter caddyfile 必須例・両端実測 200)を Setup A3/CertTrust 表/landing に。
 // §78 docs: ガイド中文混除去（开关→鍵・信任→信頼・署名的→署名した・则是→場合は・復建→再構築・全ファイル 0 確認）。setup_html.mjs 丁符正規表現修正（A2.x 完全一致）再生成。
 // §77 docs fix: caddy reverse-proxy --from :8443 は平文 HTTP 配信（Firefox 'SSL received a record…' の原因・v2.11.9 実測再現）。正 = --from <LAN-IP>:8443 + --disable-redirects（非 root で :80 bind 失敗回避・internal CA・wss 101 透過実測）。Setup A2.1/A2.3/A3/A5・landing/pico2・CertTrust 表に反映、生成 HTML 再生成。
 // §76 tools: 受信ページ QR 再表示（location.href→canvas→PNG img・Blob URL 追加 export）・e モード（PBKDF2 150k+AES-256-GCM、--pass/--no-pass/TTY 対話 hidden）・n=（--name、b64url、既定 root.crt・後方互換）。img-ca 20 検査（QR 復号=href 一致・誤 pass 拒否・非 TTY 無聞）。

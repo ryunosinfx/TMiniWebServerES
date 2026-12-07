@@ -164,6 +164,17 @@ npm run server        # = TMiniWebServerES/SampleServer.js start</pre>
 <h3><span class="tally">A3</span> wss 終端を 1 行（Caddy の例）</h3>
 <pre class="cmd">sudo apt install caddy
 caddy reverse-proxy --from &lt;LAN-IP&gt;:8443 --to 127.0.0.1:8080 --disable-redirects</pre>
+<p><code>--disable-redirects</code> は <strong>Caddy v2 の安定版なら 2.0.0 から 2.11 まで全版で通ります</strong>（バイナリ実測）。もし <code>Error: unknown flag: --disable-redirects</code> が出るなら、それは安定版 v2 ではないビルド（2.0 公開前の beta/rc・フォーク・再パッケージ）です。まず <code>caddy version</code> と <code>which caddy</code> を確認し、その場合は次の Caddyfile 法へ — 全 v2 で同じ構成になります（2.0 系の <code>run</code> には <code>--adapter caddyfile</code> が必要）:</p>
+<pre class="cmd">cat &gt; ImgrmCaddyfile &lt;&lt;'EOF'
+{
+	auto_https disable_redirects
+	local_certs
+}
+&lt;LAN-IP&gt;:8443 {
+	reverse_proxy 127.0.0.1:8080
+}
+EOF
+caddy run --config ImgrmCaddyfile --adapter caddyfile</pre>
 <p><strong>よくある落とし穴（v2.11 で実測）</strong>：<code>--from :8443</code>（host 部なし）は automatic HTTPS の対象にならず、そのポートが<strong>平文 HTTP</strong> で配信されます。https で叩いたブラウザ/Firefox には <code>SSL received a record that exceeded the maximum permissible length</code>（curl では <code>wrong version number</code>）が出ます — 証明書の信頼以前に TLS が成立していないサインです。host/IP を付けると internal CA 名の https になり、<code>--disable-redirects</code> を付けると非 root でも張れる :80 中継サーバを諦めて起動します。</p>
 <p><a href="https://caddyserver.com/">Caddy</a> が自己 CA の TLS 証明書を自動取得します（IP ホスト用も発行可・各端末で初回に Caddy ルート証明書を信頼 → A2.3）。</p>
 <p><strong>中継フレーム自体はアプリ層では無暗号（LAN 前提の設計・spec §6.5）</strong> です。wss 終端を通すとブラウザ↔サーバー間 TLS で転送秘匿も得られます。家庭 LAN を超えた見知らぬ端末が同一ネットワークに居る環境では wss 運用を推奨します。</p>

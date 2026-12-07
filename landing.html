@@ -220,6 +220,7 @@ npm run server        # 0.0.0.0:8080 で静的配信 + WebSocket 中継が起動
 		<p>apt の nodejs は古い版が多いため、同じく <a href="https://nodesource.com/">NodeSource</a> を推奨（arm64 でも同じ 1 行）:</p>
 		<pre class="cmd">curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - &amp;&amp; sudo apt install -y nodejs</pre>
 		<p>アプリと ws を <b>https（セキュアコンテキスト）</b>で配信するため、<a href="https://caddyserver.com/">Caddy</a> を 1 行で導入して :8443 で https 化します（C 節の警告参照）:</p><p class="note">※ <code>--from</code> に <b>LAN IP を書く</b>のが要点 — host 無し（<code>:8443</code> だけ）だと Caddy は平文 HTTP で配信し、Firefox は「SSL received a record that exceeded the maximum permissible length」を返します。非 root 起動では <code>--disable-redirects</code> 必須（:80 中継のバインド失敗を回避）。</p>
+		<p class="note"><code>unknown flag: --disable-redirects</code> と出たらその caddy は beta/rc・フォーク系 — <a href="./setup.html">setup.html A3</a> の Caddyfile 法（全 v2 共通）を使ってください。</p>
 		<pre class="cmd">sudo apt install -y caddy &amp;&amp; caddy reverse-proxy --from &lt;LAN-IP&gt;:8443 --to 127.0.0.1:8080 --disable-redirects</pre>
 		<p>Caddy を使わず <b>https/wss を直接</b>出すなら同梱の TLS 版（<a href="https://www.openssl.org/">OpenSSL</a> でオレオレ証明書を自動生成・SAN にその機械の LAN IP を全て込み。ブラウザで <code>https://&lt;LAN-IP&gt;:8443/</code> を一度信頼すれば wss も同じ信頼で通ります）:</p>
 		<pre class="cmd">cd TMiniWebServerES &amp;&amp; node SampleServerTLS.js 8443</pre>

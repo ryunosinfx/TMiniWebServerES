@@ -1962,3 +1962,10 @@ APP_VER 2.42。
 - 報告: ガイドに簡体字/中文語彙が混じっている。
 - 実測スキャン（簡体専用コードポイント＋双字語彙 grep）で検出・修正: `TLS の开关`→`ON/OFF の鍵`、`同一信任/同じ信任`→`信頼`（Setup.md A2.2・CertTrust §3/§5・landing H2）、`internal CA 署名的証明書`→`internal CA が署名した証明書`、`消す则是 端末側…`→`消したい場合は…`、`復建`→`再構築`。全 7 ガイドファイルで該当 0 を確認。
 - 併せて tools/setup_html.mjs の丁符正規表現を修正（`A2.2` 見出しが tally `A2`+残り `2 …` に割れていた → `(?:[.．\s]|$)` 区切りで A2.1〜A2.3 正確）。setup.html/CertTrust.html 再生成。
+
+
+## §79（追加・docs 修正）: `unknown flag: --disable-redirects` への診断と Caddyfile フォールバック
+
+- 報告: `caddy reverse-proxy --from 192.168.2.8:8443 --to 127.0.0.1:8080 --disable-redirects` で `Error: unknown flag: --disable-redirects`。
+- 実測（caddyserver.com 静的バイナリ 8 版）: **v2 安定版は 2.0.0〜2.11.9 の全版でフラグ登録済み**（"automatic HTTP->HTTPS redirects are disabled" を確認）。Caddy 1.x はこのサブコマンド自体が無く別エラー（Unknown directive）。したがって当該エラーは **beta/rc 等の非安定版・フォーク/再パッケージ**のサイン。`caddy version`/`which caddy` 確認を案内。
+- 全 v2 共通の代替（実測 2.0.0・2.11.9 で https 200）: Caddyfile 法 — グローバル `auto_https disable_redirects` + `local_certs`、`caddy run --config ImgrmCaddyfile --adapter caddyfile`（2.0 系は --adapter 必須）。Setup.md A3・CertTrust トラブル表・landing H2 に反映。

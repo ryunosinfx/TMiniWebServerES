@@ -143,6 +143,7 @@ curl -vI https://&lt;LAN-IP&gt;:8443/img_room.html</pre>
 <h2><span class="tally">4</span> トラブル表</h2>
 <table>
 <tr><th>症状</th><th>原因</th><th>対処</th></tr>
+<tr><td><code>Error: unknown flag: --disable-redirects</code></td><td>その caddy は安定版 v2 ではないビルド（2.0 beta/rc・フォーク。<code>caddy version</code> / <code>which caddy</code> で確認）</td><td>Setup.md A3 の Caddyfile 法（<code>auto_https disable_redirects</code> + <code>local_certs</code> + <code>--adapter caddyfile</code>）へ。または公式の v2 安定版を入れ直す</td></tr>
 <tr><td>Firefox「<strong>SSL received a record that exceeded the maximum permissible length</strong>」（curl: wrong version number）</td><td>Caddy の <code>--from :8443</code> に <strong>host/IP 部がなく、そのポートが平文 HTTP 配信</strong>になっている（TLS 以前の問題）</td><td><code>--from &lt;LAN-IP&gt;:8443</code> と host を明記＋<code>--disable-redirects</code>（A2.1/A3）。<code>curl -v http://&lt;ip&gt;:8443/</code> で 200 が返れば平文 HTTP の証左</td></tr>
 <tr><td><code>NET::ERR_CERT_AUTHORITY_INVALID</code> が消えない</td><td>信頼導入ストア違い（ユーザー vs システム / Firefox 独自）</td><td>2.1 は <code>certlm.msc</code>（ローカルマシン）で再導入、Firefox は 2.5</td></tr>
 <tr><td>https は開けるのに <strong>wss だけ失敗</strong></td><td>一時例外では ws が通らないブラウザがある／SAN に IP が無い</td><td>恒久信頼へ変更。<code>--regen</code>（TLS 版）や Caddy 再起動で SAN 更新後、<strong>再信頼</strong></td></tr>

@@ -93,6 +93,7 @@ curl -vI https://<LAN-IP>:8443/img_room.html
 
 | 症状 | 原因 | 対処 |
 |---|---|---|
+| `Error: unknown flag: --disable-redirects` | その caddy は安定版 v2 ではないビルド（2.0 beta/rc・フォーク。`caddy version` / `which caddy` で確認） | Setup.md A3 の Caddyfile 法（`auto_https disable_redirects` + `local_certs` + `--adapter caddyfile`）へ。または公式の v2 安定版を入れ直す |
 | Firefox「**SSL received a record that exceeded the maximum permissible length**」（curl: wrong version number） | Caddy の `--from :8443` に **host/IP 部がなく、そのポートが平文 HTTP 配信**になっている（TLS 以前の問題） | `--from <LAN-IP>:8443` と host を明記＋`--disable-redirects`（A2.1/A3）。`curl -v http://<ip>:8443/` で 200 が返れば平文 HTTP の証左 |
 | `NET::ERR_CERT_AUTHORITY_INVALID` が消えない | 信頼導入ストア違い（ユーザー vs システム / Firefox 独自） | 2.1 は `certlm.msc`（ローカルマシン）で再導入、Firefox は 2.5 |
 | https は開けるのに **wss だけ失敗** | 一時例外では ws が通らないブラウザがある／SAN に IP が無い | 恒久信頼へ変更。`--regen`（TLS 版）や Caddy 再起動で SAN 更新後、**再信頼** |
