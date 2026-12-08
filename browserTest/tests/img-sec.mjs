@@ -2,6 +2,7 @@
 // 1 画像 1 枠 / 日毎・週毎・月毎の改行 / 空日の扱い(無し=今日のみ・隣接空日・直近空アンカー) /
 // 見出し整形(YYYY-MM-DD: 変わったらフル、同じなら省略 / 週=週初めフル / 月=YYYY/MM)。
 import { launchEngine } from './lib.mjs';
+import { chromium } from 'playwright'; // v2.44 §81: フェイクカメラ専用ブラウザ（chromium のみ）
 
 const BASE = 'http://127.0.0.1:8080';
 const ROOM = 'IRSC' + Math.random().toString(36).slice(2, 5);
@@ -248,6 +249,41 @@ const wexp = await p.evaluate(() => {
 ck('weekSections', wk.sundays && wk.step7 && JSON.stringify(wk.hs) === JSON.stringify(wexp.heads), JSON.stringify({ got: wk.hs, exp: wexp.heads }));
 ck('weekEmptyTail', JSON.stringify(wk.lens) === JSON.stringify(wexp.lens) && wexp.lens[wexp.lens.length - 1] === 0, JSON.stringify({ got: wk.lens, exp: wexp.lens }));
 ck('noPageErrors', errors.length === 0, errors.slice(0, 3).join(' | '));
+// ---- v2.44 §81: QR スキャンのカメラプレビュー（fake camera で実測）----
+if ((process.env.BROWSER ?? 'chromium') === 'chromium') {
+	let camB = null;
+	try {
+		camB = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+		const cctx = await camB.newContext({ locale: 'ja-JP', viewport: { width: 900, height: 1200 }, permissions: ['camera'] });
+		const CP = await cctx.newPage();
+		CP.on('pageerror', e => errors.push('[CP] ' + e));
+		await CP.goto(BASE + '/img_room.html');
+		await CP.waitForSelector('button:has-text("参加")', { timeout: 15000 });
+		ck('camNoPrevBeforeDialog', await CP.evaluate(() => !document.querySelector('.ir-camwrap.ir-camon')));
+		await CP.click('button:has-text("参加")');
+		await CP.waitForSelector('.ir-frm button:has-text("スキャン")', { timeout: 8000 });
+		await CP.click('.ir-frm button:has-text("スキャン")');
+		await CP.waitForSelector('.ir-camwrap.ir-camon', { timeout: 10000 }).catch(() => {});
+		ck('camPrevShown', await CP.isVisible('.ir-camwrap'));
+		ck('camHintShown', await CP.isVisible('.ir-camhint'));
+		const live = await CP.waitForFunction(() => {
+			const v = document.querySelector('.ir-camwrap video');
+			return !!v && v.readyState >= 2 && v.videoWidth > 0;
+		}, null, { timeout: 15000 }).then(() => CP.evaluate(() => {
+			const v = document.querySelector('.ir-camwrap video'), r = v.getBoundingClientRect();
+			return { w: v.videoWidth, domW: Math.round(r.width), tracks: v.srcObject ? v.srcObject.getVideoTracks().length : 0 };
+		})).catch(() => null);
+		ck('camVideoLive', !!live && live.w > 0 && live.domW >= 120 && live.tracks === 1, JSON.stringify(live));
+		await CP.screenshot({ path: 'out/img_sec_81_camprev.png' });
+		await CP.click('.ir-mclose');
+		await CP.waitForTimeout(600);
+		ck('camStoppedOnClose', await CP.evaluate(() => document.querySelectorAll('.ir-camwrap video').length === 0));
+		await cctx.close();
+	} catch (e) {
+		console.log('cam81-skip:', String(e).slice(0, 90)); // カメラ環境が無い実行系では許容
+	}
+	if (camB) await camB.close();
+}
 if (fails.length) {
 	console.log('SEC FAIL:', fails.join(','));
 	await browser.close();

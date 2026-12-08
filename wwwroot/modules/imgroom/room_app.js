@@ -1242,23 +1242,37 @@ export class RoomApp {
 		Vw.add(box, 'div', { class: 'ir-mut' }).textContent = t('msg.scan.paste');
 		const cam = Vw.btn(box, { class: 'ir-btn' });
 		Vw.sT(cam, t('btn.scan'));
+		const pv = Vw.add(box, 'div', { class: 'ir-camwrap' }); // v2.44 §81: カメラ ON 中の可視プレビュー（QR 方位確認）
+		const camHint = Vw.add(box, 'div', { class: 'ir-mut ir-camhint' });
+		camHint.textContent = t('scan.cam.hint');
+		camHint.hidden = true;
 		const done = data => {
 			box._close(); // H4: dlg.close() 経由（keydown 解除+_onClose 発火）
 			onFound(data);
 		};
 		let stop = null;
+		let camWanted = false;
 		// v1.3.1 H3: camera は async（Promise）。stop を確実に保持し、閉じ経路（☓/Esc/背景/done）全てで停止させる
+		const camFail = () => { // §12/§5.4 フォールバック UI（§81: プレビューも下段へ）
+			Vw.sS(cam, { display: 'none' });
+			pv.classList.remove('ir-camon');
+			camHint.hidden = true;
+			Toast(t('msg.scan.cameraUnavail'));
+		};
 		const startCam = () => {
-			if (stop) return; // 起動済み
-			QRScan.camera(done).then(r => {
-				if (r && r.stop) stop = r.stop;
-				else {
-					Vw.sS(cam, { display: 'none' });
-					Toast(t('msg.scan.cameraUnavail')); // §12/§5.4 フォールバック UI
+			if (stop || camWanted) return; // 起動済み・起動中
+			camWanted = true;
+			camHint.hidden = false; // v2.44 §81: 試行開始時点で案内（失敗時は camFail で再隠し）
+			QRScan.camera(done, { mount: pv }).then(r => { // マウント = プレビュー枠
+				if (r && r.stop) {
+					stop = r.stop;
+				} else {
+					camWanted = false;
+					camFail();
 				}
 			}, () => {
-				Vw.sS(cam, { display: 'none' });
-				Toast(t('msg.scan.cameraUnavail'));
+				camWanted = false;
+				camFail();
 			});
 		};
 		box._onClose = () => {

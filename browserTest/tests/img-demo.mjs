@@ -221,11 +221,28 @@ console.log(JSON.stringify({ engine: name, room: ROOM, vA, vB, vC, errors }, nul
 // v2.23: ① マテリアライズ待ち ② 負荷で M(manifest) 配信が 1 件落ちた場合の再同期（リロード→autoJoin で
 //   manifest 差分再マージ）。実運用の「更新して復旧」と同経路。
 for (const q of [A, B, C]) await q.waitForFunction(() => document.querySelectorAll('.ir-thumb img[src]').length >= 5, null, { timeout: 30000 }).catch(() => {});
-for (const q of [A, B, C]) {
-	if ((await q.evaluate(() => document.querySelectorAll('.ir-thumb img[src]').length)) >= 5) continue;
-	console.log('resync reload（manifest 再マージ）');
+const who81 = [[A, 'PONTA'], [B, 'PONKO'], [C, 'MIKE']]; // v2.44: resync 復旧強化（reload でセッション喪失時は同一資格情報で再参加）
+for (const [q, uidv] of who81) {
+	if ((await q.evaluate(() => document.querySelectorAll('.ir-thumb img[src]').length)) >= 5) continue
+	console.log('resync reload（manifest 再マージ）', uidv);
 	await q.reload();
-	await q.waitForFunction(() => document.querySelectorAll('.ir-thumb img[src]').length >= 5, null, { timeout: 40000 }).catch(() => {});
+	let ok = await q.waitForFunction(() => document.querySelectorAll('.ir-thumb img[src]').length >= 5, null, { timeout: 90000 }).then(() => true).catch(() => false);
+	if (!ok && !(await q.evaluate(() => !!window.__IRAPP.activeCtx()))) { // ログイン画面へ復帰 → 再参加
+		try {
+			const bJoin = await q.$('button:has-text("参加")');
+			if (bJoin) {
+				await bJoin.click();
+				await q.fill('input[name="ir-nm"]', ROOM);
+			}
+			await q.waitForSelector('input[name="ir-uid"]', { timeout: 8000 });
+			await q.fill('input[name="ir-uid"]', uidv);
+			await q.fill('input[name="ir-pw"]', PW);
+			await q.click('.ir-frm button:has-text("ログイン")');
+			ok = await q.waitForFunction(() => document.querySelectorAll('.ir-thumb img[src]').length >= 5, null, { timeout: 120000 }).then(() => true).catch(() => false);
+		} catch (e2) {
+			console.log('rejoin fail', uidv, String(e2).slice(0, 80));
+		}
+	}
 }
 const thumbs = {
 	A: await A.evaluate(() => document.querySelectorAll('.ir-thumb img[src]').length),
@@ -235,6 +252,7 @@ const thumbs = {
 console.log('thumbs:', JSON.stringify(thumbs));
 if (thumbs.A < 5 || thumbs.B < 5 || thumbs.C < 5) console.log('thDiag:', JSON.stringify(await A.evaluate(() => {
 	const c = window.__IRAPP.activeCtx();
+	if (!c) return { noCtx: true, home: !!document.querySelector('button:has-text("参加")') }; // v2.44: reload 後にログイン画面だとクラッシュするため安全策
 	const els = [...document.querySelectorAll('.ir-thumb')];
 	return { itemNames: c.collection.roomItems().map(x => (x.n || (x.m && x.m.n) || '')).slice(0, 8), metas: [...c.collection.metas.values()].map(x => x.n).slice(0, 8), items: c.collection.roomItems().length, slots: els.length, noImg: els.filter(e => !e.querySelector('img')).map(e => e.dataset.h10).slice(0, 4), sheetKeys: c.sheet && c.sheet.index ? [...c.sheet.index.keys()].slice(0, 8) : null, scCount: c.cal && c.cal.sc ? (c.cal.sc.count ? c.cal.sc.count() : c.cal.sc.n) : null, viewerOpen: !!document.querySelector('img.ir-img') };
 })));

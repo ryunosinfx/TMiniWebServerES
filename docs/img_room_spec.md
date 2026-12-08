@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.43
+- ステータス: ドラフト v2.44
 - 日付: 2026-11-10
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -1995,3 +1995,20 @@ APP_VER 2.42。
 - offload e2e（S80=サーバー・O80=委譲の新部屋）: s80Mode / offModeOn（mode+ctx.offload）/ thVisibleWhenIn80 / hdrSelHasOffload / s80BodyHeld（サーバーが本体恒久保存）/ offPurged（done に h10+mset 消滅）/ offBodyGone（store.has=false）/ offStillVisible（meta 残り・inManifest=false）/ offServerHolds。
 - 併存影響: サーバー自動 adopt 実働化で中継負荷が増えたため、(a) 各部屋ログイン待機を 60〜90s に緩和、(b) **§43（ビューア前後切替/全画面）は小画像 2 枚の独立マイクロ部屋（NAV43）で検証**するよう移設（本部屋の保持者/転送状態の変動から切り離し決定性確保。§43 前の本部屋で `sync._enabled=false` の静的化も併用）、(c) srvRadio セレクタは `span:text-is("サーバー")` 完全一致（サーバー委譲と衝突回避）、(d) ヘッダー select 期待値 `normal,keep,offload,sync`、モードラジオ 5 化（境界検査 i<5）。
 - i18n: `mode.offload`（サーバー委譲/Server offload）, `mode.say.offload`（ja/en）。CSS: login モード grid repeat(5,1fr)。one バンドル再生成必須。APP_VER 2.43。
+
+## §81（v2.44）: QR スキャンのカメラプレビュー表示
+
+### 要求
+- スキャンは作動するが、カメラが画面のどこを捉えているか分からない。カメラ ON 時にプレビューが欲しい。
+
+### 実装
+- `QRScan.camera(onFound, opts)` に `opts.mount`（DOM 要素）追加（modules/qr_scan.js）。指定時は video を mount 内へ可視接続（className `ir-campv`、親に `ir-camon`）。未指定時は従来通り画面外 1px 非表示接続（後方互換）。stop()/cleanup で video を DOM から除去・track 解放（mount 有無によらず同一）。
+- `room_app.scanFlow`: スキャンボタン直下にプレビュー枠 `.ir-camwrap`（ダイアログ内・max-width 440・4:3）を常設し、camera 起動時にのみ表示。案内文 `scan.cam.hint`（ja/en・試行開始時表示・不可時再隠し）。起動中ガード `camWanted`（連打で stream 二重取得しない）。接続設定ダイアログの WS QR スキャンも同一 scanFlow 経由で自動反映。
+- CSS（imgroom.css）: ダシ線の読み取り目標枠（::before）+ 走査線アニメ（::after、prefers-reduced-motion で静止）。
+- 制約不変: `getUserMedia` は Secure Context のみ（http://localhost・https OK / LAN http は従来通り PNG/ペースト縮退でカメラ按钮自体非表示）。
+
+### テスト（img-sec.mjs +5 検査・chromium のみ実行）
+- 専用ブラウザを `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream` + `permissions:['camera']` で起動。
+- camNoPrevBeforeDialog（ダイアログ前は枠なし）/ camPrevShown / camHintShown / camVideoLive（videoWidth>0・DOM 幅≥120・track 1）/ camStoppedOnClose（☓ 閉じで video 除去=track 解放）。スクリーンショット out/img_sec_81_camprev.png。
+- 併せて img-demo の resync 経路を強化（サムネ 30s wait 失敗→reload でセッション喪失し thDiag が null activeCtx でクラッシュしていた経路を、reload 後 90s wait + 同一資格情報の再参加リトライ + thDiag null ガードで自己修復化）。
+- APP_VER 2.44。one バンドル再生成。

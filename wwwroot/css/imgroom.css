@@ -1033,3 +1033,13 @@ input[type="file"]:active::file-selector-button {
 .ir-bigbtn:hover { background: #6fb4ff; border-color: #4a9eff; }
 .ir-keyrow { display: flex; justify-content: flex-end; margin-top: 8px; }
 .ir-keymv { font-size: 0.9em; }
+
+/* ---- v2.44 §81: QR カメラプレビュー（スキャンダイアログ内）---- */
+.ir-camwrap { display: none; position: relative; width: 100%; max-width: 440px; aspect-ratio: 4 / 3; margin: 10px auto 2px; background: #0d0f12; border-radius: 10px; overflow: hidden; }
+.ir-camwrap.ir-camon { display: block; }
+.ir-camwrap video.ir-campv { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ir-camwrap::before { content: ''; position: absolute; inset: 13% 15%; border: 2px dashed rgba(255, 255, 255, 0.72); border-radius: 12px; pointer-events: none; } /* 読み取り目標枠 */
+.ir-camwrap::after { content: ''; position: absolute; left: 17%; right: 17%; height: 2px; background: linear-gradient(90deg, transparent, #7fd6ff 30%, #7fd6ff 70%, transparent); box-shadow: 0 0 8px rgba(127, 214, 255, 0.8); animation: ir-caml 2.6s ease-in-out infinite; pointer-events: none; } /* 走査線 */
+@keyframes ir-caml { 0%, 100% { top: 16%; } 50% { top: 80%; } }
+.ir-camhint { text-align: center; margin: 2px 0 8px; font-size: 0.86em; }
+@media (prefers-reduced-motion: reduce) { .ir-camwrap::after { animation: none; top: 48%; } }

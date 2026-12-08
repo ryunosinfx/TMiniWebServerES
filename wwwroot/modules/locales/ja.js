@@ -74,6 +74,7 @@ export default {
 	'msg.zip.part': 'ZIP パート {n}', // §9.10
 	'msg.qr.verify.fail': 'QR の検証に失敗しました',
 	'msg.scan.cameraUnavail': 'カメラを利用できません', // §6.4
+	'scan.cam.hint': 'カメラ映像が QR コードを捉えると自動的に読み取ります',
 	'msg.scan.paste': 'QR 画像またはテキストを貼り付けてください', // §6.4 代替入力
 	'msg.settings.saved': '設定を保存しました', // §11
 	// --- §12 由来の追加キー（ja/en 両方） ---

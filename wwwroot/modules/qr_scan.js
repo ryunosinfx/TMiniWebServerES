@@ -54,7 +54,9 @@ export class QRScan {
 	 * @param {(text:string)=>void} onFound
 	 * @returns {Promise<{stop:Function}|{error:string}>} getUserMedia が非同期のため Promise で返す
 	 */
-	static async camera(onFound) {
+	/** v2.44 §81: opts.mount（DOM 要素）指定時は video をその中に**可視プレビュー**として接続
+	 *（className ir-campv、親に ir-camon）。未指定時は従来通り画面外非表示接続。 */
+	static async camera(onFound, opts = {}) {
 		if (!QRScan.canCamera())
 			return { error: 'カメラスキャンには Secure Context（https または localhost）が必要です' };
 		let stream;
@@ -68,8 +70,15 @@ export class QRScan {
 		video.muted = true;
 		video.setAttribute('playsinline', '');
 		video.srcObject = stream;
-		video.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0';
-		document.body.appendChild(video);
+		const mount = opts && opts.mount; // v2.44 §81: 可視プレビュー接続
+		if (mount) {
+			video.className = 'ir-campv';
+			mount.appendChild(video);
+			mount.classList.add('ir-camon');
+		} else {
+			video.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0';
+			document.body.appendChild(video);
+		}
 		const canvas = document.createElement('canvas');
 		const ctx = canvas.getContext('2d');
 		let raf = 0,

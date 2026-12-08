@@ -74,6 +74,7 @@ export default {
 	'msg.zip.part': 'ZIP part {n}',
 	'msg.qr.verify.fail': 'QR verification failed',
 	'msg.scan.cameraUnavail': 'Camera unavailable',
+	'scan.cam.hint': 'The QR code is detected automatically from the camera view',
 	'msg.scan.paste': 'Paste a QR image or text',
 	'msg.settings.saved': 'Settings saved',
 	// --- added for §12 (present in both ja/en) ---
