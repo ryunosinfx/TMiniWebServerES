@@ -8,7 +8,11 @@ const U = TMiniWebServerUtil,
 	WS = 'websocket',
 	INDEX_FILES = ['index.html', 'index.htm'],
 	AT = ['string', 'number'],
-	MAX_CONN = 10,
+	// v2.45 §85: プロキシ(Caddy)経由の転送中断は、11 本以上の同時接続が来た瞬間に
+	// LRU が最古接続 = 応答送信中の接続を destroy することが直接原因。既定値は
+	// img-spec §80 が接続整理（LRU 発火）に依存して安定動作しているため 10 のまま。
+	// プロキシ併用運用では TMWS_MAX_CONN=256 等の設定を推奨（docs §85）。
+	MAX_CONN = Number(process.env.TMWS_MAX_CONN) || 10,
 	// WebSocket の受信 1 メッセージ上限（細分化メッセージの断片合計・ペイロード byte 数）。
 	// Kaluma 実機のメモリ事情を確認したら、この定数だけを調整すること。
 	MAX_MSG_SIZE = 16 * 1024,
@@ -487,11 +491,27 @@ class TMiniWebClient {
 				D('at close: TRY close!', [s.destroyed, s]);
 				tMWS && tMWS.setIsClosed();
 				try {
-					s.end(EMPTY, () => D('close!') || r());
+					s.end(EMPTY, () => {
+						D('close!');
+						// v2.45 §85: 応答送出完了後、対向側 FIN を待たずに登録だけ残す
+						// ゾンビ接続（ブラウザの推测接続等）があると MAX_CONN の LRU が
+						// 実接続を追い出しやすくなる。送出完了から 2s 無活動なら
+						// 自前で destroy して登録を解く（新リクエストでは中止する）。
+						if (!z._zombieT) z._zombieT = setTimeout(() => {
+							z._zombieT = null;
+							try { if (!s.destroyed) s.destroy(); } catch (e) { /* noop */ }
+						}, 2000);
+						r();
+					});
 				} catch (e) {
 					L('[WARN]at close: ', e) || r();
 				}
 			};
+		// v2.45 §85 検討メモ: 即時 close にすると、ブラウザの keep-alive プールが
+		// 応答受信直後に同一接続へ送る次リクエスト（チャット POST 等）を
+		// write-after-end で失う（img-spec §80 が間欠的に失敗）。100ms の猶予で
+		// 応答→FIN 観察→再接続の順序が保証される。プロキシ経由の転送中断の
+		// 直接原因は MAX_CONN 側（上記）であり、close 遅延は元運用に戻した。
 		return new Promise(r => setTimeout(() => f(r), 100));
 	}
 	onClose(evt) {
@@ -506,6 +526,7 @@ class TMiniWebClient {
 
 	async _processRequest(u8a) {
 		const z = this;
+		if (z._zombieT) { clearTimeout(z._zombieT); z._zombieT = null; }
 		// #9 修正: WS アップグレード済みのソケットへ届くデータは全てフレーム。
 		// バイナリを HTTP リクエスト行として再パースすると、マスク済みバイト列に
 		// 空白が含まれた場合などに誤解釈するため、フレーム経路へ直送する。

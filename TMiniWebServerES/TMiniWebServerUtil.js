@@ -262,7 +262,12 @@ const U = {
 			? null
 			: new Promise(r => {
 					fs.open(path, 'r', async (err, fd) => {
-						if (err) return L('ファイルが開けない');
+						// v2.45 §84(メモリリーク解消): open 失敗時に r() を呼ばないと呼び出し側の
+						// await が永久に完了せず、接続レコードと Promise が残留リークになる（fd は無いので close 不要）
+						if (err) {
+							L('ファイルが開けない', err && err.code ? err.code : err);
+							return r();
+						}
 						// with open(file_phys_path, 'rb') as f:
 						// rfKaluma と同じ READ_UNIT チャンクの繰り返し読み（16KB 超ファイルを切り捨てない）
 						try {

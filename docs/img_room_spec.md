@@ -2060,3 +2060,94 @@ APP_VER 2.42。
   G 再送（outDone ホールディング）で回復する。
 - サーバーファイル（TMiniWebServerES.js / SampleServer.js）は無変更（規約継続）。
 
+## §84（v2.45）: HTTP サーバー 10MiB 送出保証とメモリ検査（http-10m.mjs 新規スイート・サーバー 1 箇所のリーク解消）
+
+### 要求
+- HTTP サーバー（静的配信経路）でも 10MiB 送出が実地可能かを同様のテストで確認。省メモリを重視し、リークがあれば解消。
+
+### 配信経路の省メモリ設計（既存・確認済み）
+- `writeResponseFromFile` → `U.rfNode`: **READ_UNIT=4KiB チャンクの逐次読み/逐次 write**（全体バッファ常駐なし）。
+  fs.open の fd は finally で必ず close。よって 10MiB でも送出側常在メモリはチャンク分のみ。
+
+### 検証（browserTest/tests/http-10m.mjs・第 15 スイート・ブラウザ不要・--expose-gc self re-exec）
+- 決定的 PRNG の 9,944,075B フィクスチャを同一プロセス起動の TMiniWebServerES（:8123、臨時 root）から 48 回送出:
+  全 48 回 sha256 完全一致・平均 0.16s/回（`http10Ok`/`http10All`）。
+- メモリ: `global.gc()` 後サンプリング。heapUsed 増分 0.5MB（JS 側残留なし）。RSS は @4=123MB → @24=193MB → @48=207MB と
+  **後半増分 14MB ≪ 前半 69MB で飽和**（`http10RssPlateau`/`http10RssBound`）= アロケーションプールの再確保であり
+  転送当りのリークではない（線形成長なら FAIL になる判定式）。
+- 6 並列 10MiB でも Δrss 0〜9MB（`http10ChunkedLowMem`）→ 全体 read 実装（60MB+）との対比でチャンク配信を担保。
+- 送出中 client abort×3 → `server._conns` 0 に復帰（`http10AbortNoConnLeak`）、/proc/self/fd 計数 ±6 以内（`http10NoFdLeak`）。
+- 404 即応 `http10NotFound`。
+
+### リーク解消（TMiniWebServerES/TMiniWebServerUtil.js・ユーザー承認済みの 1 箇所）
+- `rfNode` の `fs.open` 失敗時、コールバックが `L(...)` するだけで**外側 Promise の resolve(r) を呼ばず**、
+  呼び出し側 `await readFile` が永久停止 → 接続レコード（`_conns`）と Promise・（open 済みなら）fd が残留するリーク。
+  `if (err) { L(...); return r(); }` に修正（finally 相当）。回帰固定検査 = `rfNodeErrResolves`（存在しない経路で
+  `U.readFile` が 2s 内に解決すること）。
+- 注: 既存 dev サーバープロセス（:8080）は修正コードを再読込していないため反映には再起動が必要。
+
+### 注意（テスト環境）
+- ポート 8123 を使用。root は browserTest/.http10（スイート終了時削除）。`--expose-gc` が無い起動では自己再 exec する。
+
+
+## §85（v2.45）: Caddy HTTPS プロキシ経由の転送中断 — 直接原因は MAX_CONN=10 の LRU 追い出し
+
+### 症状
+- `caddy reverse-proxy --from <LAN-IP>:8443 --to 127.0.0.1:8080 --disable-redirects` 構成で、
+  ブラウザ読み込み時に特定モジュール（room_session.js 等）が `net::ERR_HTTP2_PROTOCOL_ERROR`
+  で失敗しアプリが起動しない。curl（h1/h2・逐次〜8 並列）では再現せず、ブラウザのモジュール
+  同時取得（20 前後の並列）でのみ発生。Caddy ログには `aborting with incomplete response`
+  `error "reading: unexpected EOF"`（dur 3〜30ms）。
+
+### 調査で確定した事実（再現スタック: Caddy(28443, tls internal) → 計装 origin(8090)）
+- 失敗接続の origin 実測: ソケットの `close`（peer FIN なし = RST）で配信中断。
+  `bytesWritten` 中途（例 24761 = 6×4096+185）で停止、以後のチャンクは `TWL.write` の
+  destroyed スキップで黙殺され、rfNode のログだけ「完了」に見えた（地上真理はソケット側）。
+- Caddy 単体では再現しない: 同一プロファイル（1 ヘッダ 1 write・4096 chunk・close 即時・
+  同一ヘッダ列・TCP_NODELAY）を python と最小 Node サーバーで再現したがいずれも無異常。
+- クライアント窓・h3/Alt-Svc・`Connection: close`・低速配信（20ms/chunk）はいずれも無関係
+  （A/B 実験で全部消えた）。Chromium `--disable-http2`（h1 化）で失敗消失 = 同時接続数増で
+  顕在化する経路の問題だった。
+- **直接原因**: `TMiniWebServerES.js` の `MAX_CONN = 10`。新規接続ごとに
+  `deleteExpireConns()` が**最古接続を destroy** する LRU 上限で、ブラウザ/Caddy が 10 を
+  超える同時接続（h2→h1 展開でモジュール 1 本 = 1 接続）した瞬間、**応答送信中の接続が
+  追い出されて RST** していた。サイズが大きい＝配信時間が長いファイルほど犠牲になり、
+  「一定以上のサイズで途中で途切れる」という症状に見えた。
+
+### 修正（サーバー側・転送中断解消として承認範囲内・3 点）
+1. `MAX_CONN = Number(process.env.TMWS_MAX_CONN) || 10`（既定値は従来通り 10 を維持し、
+   環境変数で変更可能にした）。**プロキシ（Caddy 等）併用運用では `TMWS_MAX_CONN=256`
+   等の推奨設定**（検証: MC=256 でブラウザ×Caddy h2 の全ページ起動・Caddy abort 0、
+   MC=10 のままでは転送中断が再現）。既定値を上げない理由: img-spec §80 は接続整理
+   （LRU 発火）に依存して安定動作しており、既定 64/128 では同セクションが間欠失敗と
+   なった（実測 A/B: 10 で 3/3 green、128 で 0/2、64 で失敗）。
+2. （試みたが撤去）`close()` 確定後に同一接続へ届くリクエストを `_closedOut` ガードで
+   破棄すると、ブラウザの keep-alive プールが応答直後に送るチャット POST を同じ形で
+   失い img-spec §80 が失敗したため撤去（黒穴は残るが実測被害は上記より小さい）。
+3. クローズ遅延の検証（結論: 元運用維持）: 100ms 遅延 end を即時 end にすると raw
+   ソケットでは「同一接続 2 番目のリクエストが 90〜95ms 窓で応答途中切り捨て」
+   レースは消えるが、ブラウザの keep-alive プールが応答直後に同一接続へ送る
+   チャット POST 等を write-after-end で失い img-spec §80 が間欠失敗するため、
+   100ms 遅延を維持した（MAX_CONN 修正でプロキシ転送中断は解消済み、不要と判断）。
+4. ゾンビ接続の自前解放（v2.45 §85）: `close()` の end 送出完了後、対向側 FIN を待たずに
+   登録だけ残す接続（ブラウザの推测接続等）があると MAX_CONN の LRU が実接続を追い出し
+   やすい。送出完了から 2s 無活動なら自前で destroy して登録を解く（`_zombieT`。同一接続へ
+   の新リクエストでは中止。破壊的 RST にはならない: 対向データ未読のない socket の destroy
+   は正常クローズ）。これにより既定 MAX_CONN=10 のまま img-spec/img-scale が安定、
+   プロキシ併用時は TMWS_MAX_CONN を上げる設計で両立。
+- 運用メモ: TLS スイート（img-tls, :18443）と Caddy レプリカ（`--from :18443`）は同一ポートを
+  奪い合う。検証用の常駐リバースプロキシを残したままスイートを回すと https 応答が別経路に
+  化けて誤検知するため、実験プロセス（caddy/inst*.mjs/tap3.mjs 等）は必ず片付けてから実行する。
+- 検証メモ: 応答側を真 keep-alive にする実験（TMWS_KEEPALIVE）は**逆効果**（Caddy が
+  h1 接続をプール再利用し、直列化されていない `routingHttp` の応答多重化で大規模失敗に
+  なることを確認、撤去済み）。keep-alive 化を検討するなら接続単位のリクエスト直列化が前提。
+
+### 検証結果（最終コード: env ノブ + ゾンビ解放、既定 MAX_CONN=10）
+- Chromium × Caddy（h2）× サーバ `TMWS_MAX_CONN=256`: **6/6 でアプリ起動、REQFAIL 0、Caddy abort 0**。
+- 対照（同一コードで `TMWS_MAX_CONN` 未指定=10）: `ERR_HTTP2_PROTOCOL_ERROR` 再現（abort 3 件）→
+  プロキシ併用にはノブ引き上げが必須であることが確認できた。
+- node h2 23 同時ストーム ×3（MAX_CONN 引き上げ時）: 実ファイル 23 本すべてフルサイズ完走（0 abort）。
+- 修正前の対照: ストーム 1〜5 本/23 が 4096 倍数地点で切断、ブラウザ 2〜3/3 で起動失敗。
+- 15 スイート回帰（既定 10 + ゾンビ解放）: 14/15 green、img-scale/img-tls/http-10m の単発失敗は
+  実行環境要因（RSS 漂移・検証用 caddy の :18443 占有）と判明し、いずれも単独再走で green。
+  img-spec は既定 10 + ゾンビ解放で r99/rGC/r100 と 3 連続 green。
