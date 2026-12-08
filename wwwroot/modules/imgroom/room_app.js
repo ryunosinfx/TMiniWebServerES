@@ -388,13 +388,13 @@ export class RoomApp {
 		Vw.change(e.lang, () => this.setLang(e.lang.value));
 		e.trash = Vw.btn(this.hd, { class: 'ir-btn' }); // §5.6
 		Vw.click(e.trash, () => this.trashView());
-		e.bulk = Vw.btn(this.hd, { class: 'ir-btn' }); // §9.10
+		e.bulk = Vw.btn(this.hd, { class: 'ir-btn ir-btn2l', 'data-act': 'bulkdl' }); // §9.10
 		Vw.click(e.bulk, () => this.bulkDl());
-		e.thumbs = Vw.btn(this.hd, { class: 'ir-btn' }); // v2.38 §66: サムネだけ取得
+		e.thumbs = Vw.btn(this.hd, { class: 'ir-btn ir-btn2l', 'data-act': 'thumbsget' }); // v2.38 §66: サムネだけ取得
 		Vw.click(e.thumbs, () => this._thumbSync());
 		e.menu = Vw.btn(this.hd, { class: 'ir-btn' }); // 作成者メニュー §5.2
 		Vw.click(e.menu, () => this.roomMenu());
-		e.tgs = Vw.btn(this.hd, { class: 'ir-btn' }); // v2.27 §54: タグ同期（押した人に全参加者のタグ情報を収集）
+		e.tgs = Vw.btn(this.hd, { class: 'ir-btn ir-btn2l', 'data-act': 'tgsync' }); // v2.27 §54: タグ同期（押した人に全参加者のタグ情報を収集）
 		Vw.click(e.tgs, () => this._tagSyncAsk(this.activeCtx()));
 		e.help = Vw.btn(this.hd, { class: 'ir-btn' }); // v2.27 §54: ヘルプ（アプリ名とバージョン）
 		Vw.click(e.help, () => this.helpForm());
@@ -427,8 +427,8 @@ export class RoomApp {
 		e.menu.setAttribute('aria-label', t('btn.room.menu'));
 		Vw.sT(e.logout, t('btn.logout'));
 		Vw.sT(e.tgs, t('btn.tgsync')); // v2.27 §54
-		e.tgs.title = t('btn.tgsync');
-		e.tgs.setAttribute('aria-label', t('btn.tgsync'));
+		e.tgs.title = t('btn.tgsync').replace(/\n/g, ' ');
+		e.tgs.setAttribute('aria-label', t('btn.tgsync').replace(/\n/g, ' '));
 		Vw.sT(e.help, '?');
 		e.help.title = t('btn.help');
 		e.help.setAttribute('aria-label', t('btn.help'));

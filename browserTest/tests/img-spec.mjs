@@ -2334,7 +2334,7 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 		const c = window.__IRAPP.activeCtx();
 		for (const x of c.collection.roomItems()) (x.meta || c.collection.metas.get(x.h10)).tg = [];
 	});
-	await Y2.click('button:has-text("タグ同期")');
+	await Y2.click('button[data-act="tgsync"]');
 	await Y2.waitForFunction(() => [...document.querySelectorAll('.ir-toast')].some(e => e.textContent.includes('収集')) && window.__IRAPP.activeCtx().collection.roomItems().every(x => (((x.meta || window.__IRAPP.activeCtx().collection.metas.get(x.h10)).tg) || []).length > 0), null, { timeout: 16000 });
 	ck('tgSync', await Y2.evaluate(() => {
 		const c = window.__IRAPP.activeCtx();
@@ -2356,7 +2356,7 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	// 単独参加では「他の参加者がいません」
 	await Y2.click('button:has-text("ログアウト")');
 	await Y2.waitForTimeout(1500);
-	await Y1.click('button:has-text("タグ同期")');
+	await Y1.click('button[data-act="tgsync"]');
 	await Y1.waitForFunction(() => [...document.querySelectorAll('.ir-toast')].some(e => e.textContent.includes('他の参加者がいません')), null, { timeout: 8000 });
 	ck('tgSyncAlone', true);
 	await Y1.close();

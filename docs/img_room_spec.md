@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.46
+- ステータス: ドラフト v2.47
 - 日付: 2026-12-08
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -2174,3 +2174,21 @@ APP_VER 2.42。
   自然高さ 900px より縮小、fit モード、page scrollY=0。実測: box 814 ≤ 844、row 581、
   img 366px（修正前は画像 516px 上限でモーダル合計 ~926px → 下端見切れ）。
   回帰: img-room/img-spec(§70/§75 ビューア検査)/img-ratio green。
+
+## §87（v2.47）: 一括DL/サムネだけ取得/タグ同期 の 2 行化・文字半分とスマホ左スペース縮小
+- 要求:
+  1. 上記 3 ボタンは文字サイズを半分、ボタン高さは現状維持。
+  2. 文言は 2 行表示: 「一括 / DL」「サムネ / だけ取得」「タグ / 同期」（en も語境界で 2 行）。
+  3. スマホモードではサムネイルが並ぶ要素の左スペースを現在の 1/4 以下。
+- 実装:
+  - ロケール: `btn.bulkdl`='一括\nDL'、`btn.thumbs.get`='サムネ\nだけ取得'、`btn.tgsync`='タグ\n同期'
+    （en: 'Bulk\nDL' / 'Thumbs\nonly' / 'Sync\ntags'）。`room_app.js` で 3 ボタンにクラス
+    `ir-btn2l`（CSS: `white-space: pre-line; font-size: 50%`）と安定フック `data-act`
+    （bulkdl/thumbsget/tgsync）を付与。`.ir-btn` の `min-height: 40px` は不変のため高さ維持
+    （実測 41px = 変更前と同値）。title/aria-label は 
+ を空白へ正規化して単一語義を維持。
+  - 左スペース: `@media (max-width: 767px)` で `.ir-main { padding-left: 2px }`、
+    `.ir-seczone { padding-left: 0; border-left-width: 0 }`。実測 16px → 2px（1/8）。
+- テスト: img-spec のタグ同期セレクタ 2 箇所を `button[data-act="tgsync"]` へ更新
+  （has-text「一括 DL」は Playwright の空白正規化で従来通り一致、has-text「サムネ」も一致）。
+  実測記録: 390×844 で thLeft=2、ボタン h=41・font-size 7px・lines=2。

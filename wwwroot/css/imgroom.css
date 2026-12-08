@@ -130,6 +130,12 @@ body {
 	font: inherit;
 	min-height: 40px;
 }
+/* v2.47 §87: 2 行化ボタン（一括DL/サムネだけ取得/タグ同期）。
+   文字サイズ半分の 2 行で、.ir-btn の min-height:40px を維持（高さを変えない）。 */
+.ir-btn2l {
+	white-space: pre-line;
+	font-size: 50%;
+}
 .ir-btn.warn {
 	background: var(--ir-warn);
 }
@@ -1047,4 +1053,16 @@ input[type="file"]:active::file-selector-button {
 .ir-camwrap::after { content: ''; position: absolute; left: 17%; right: 17%; height: 2px; background: linear-gradient(90deg, transparent, #7fd6ff 30%, #7fd6ff 70%, transparent); box-shadow: 0 0 8px rgba(127, 214, 255, 0.8); animation: ir-caml 2.6s ease-in-out infinite; pointer-events: none; } /* 走査線 */
 @keyframes ir-caml { 0%, 100% { top: 16%; } 50% { top: 80%; } }
 .ir-camhint { text-align: center; margin: 2px 0 8px; font-size: 0.86em; }
+@media (max-width: 767px) {
+	/* v2.47 §87: スマホ幅ではサムネイル列の左スペースを 1/4 以下へ（実測 16px → 2px）。
+	   .ir-main padding-left 10 → 2、.ir-seczone border-left 2 + padding-left 4 → 0。 */
+	.ir-main {
+		padding-left: 2px;
+	}
+	.ir-seczone {
+		padding-left: 0;
+		border-left-width: 0;
+	}
+}
+
 @media (prefers-reduced-motion: reduce) { .ir-camwrap::after { animation: none; top: 48%; } }
