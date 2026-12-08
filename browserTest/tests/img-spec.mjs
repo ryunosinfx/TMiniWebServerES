@@ -1,6 +1,7 @@
 // 追加仕様(v1.1)検証: QR タブ(作成者)/サーバーモード URL QR 常時/参加者バッジ(S マーク・時刻)/
 // アップロード上限(作成時 1MB)/ビューア(タイトル=ファイル名・サイズ切替・☓右上・ゴミ箱右端・保存廃止・自動保存)
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { inflateSync } from 'node:zlib'; // v2.45 §82: QR PNG 焼付検査（IHDR/IDAT）
 import { fileURLToPath } from 'node:url';
 import { launchEngine } from './lib.mjs';
 
@@ -2366,6 +2367,8 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	const dlQR = [], dlgZ = [];
 	Z1.on('dialog', d => { dlgZ.push(d.message()); d.accept().catch(() => {}); });
 	Z1.on('download', d => dlQR.push(d.suggestedFilename()));
+	const dlOb66 = [];
+	Z1.on('download', d => dlOb66.push(d)); // v2.45 §82: 焼付キャプション実測用に本体も保持
 	await Z1.goto(BASE + '/img_room.html');
 	await Z1.waitForSelector('button:has-text("部屋作成")', { timeout: 15000 });
 	await Z1.evaluate(() => { // headless では confirm の dialog イベントが出ないためページ側で捕まえる
@@ -2386,6 +2389,60 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	ck('qr66Ask', !!(await Z1.waitForFunction(() => (window.__cf66 || []).some(m => m.includes('QR')), null, { timeout: 20000, polling: 300 }).then(() => true).catch(() => false)), JSON.stringify(dlgZ).slice(0, 160));
 	for (let t66 = 0; t66 < 24 && dlQR.length < 2; t66++) await Z1.waitForTimeout(500);
 	ck('qr66Dl', dlQR.filter(n => /^imgroom-qr-url-/.test(n)).length === 1 && dlQR.filter(n => /^imgroom-qr-pw-/.test(n)).length === 1, JSON.stringify(dlQR));
+	// ---- v2.45 §82: DL QR PNG は QR 直下 1 行空けて「プロダクト名+ファイル名」焼付 ----
+	{
+		const item = dlOb66.find(d => /^imgroom-qr-url-/.test(d.suggestedFilename())) || dlOb66[0];
+		let ih = null, buf = null;
+		try {
+			buf = readFileSync(await item.path());
+			if (buf.slice(0, 8).toString('hex') === '89504e470d0a1a0a') {
+				let o = 8, idat = [];
+				while (o + 8 <= buf.length) {
+					const len = buf.readUInt32BE(o), typ = buf.toString('ascii', o + 4, o + 8);
+					if (typ === 'IHDR') ih = { w: buf.readUInt32BE(o + 8), h: buf.readUInt32BE(o + 12) };
+					else if (typ === 'IDAT') idat.push(buf.slice(o + 8, o + 8 + len));
+					o += 12 + len;
+				}
+				ih.raw = inflateSync(Buffer.concat(idat));
+			}
+		} catch (e) {
+			console.log('qr66Png:', String(e).slice(0, 90));
+		}
+		ck('qr66CapH', !!(ih && ih.h > ih.w), ih ? ih.w + 'x' + ih.h : 'no-ihdr');
+		let ink = 0;
+		if (ih) { // RGBA8 逆フィルタ → 正方形 QR 領域(y>=w)より下の焼付帯のみ黒点計数
+			const w = ih.w, stride = w * 4 + 1, cur = Buffer.alloc(w * 4);
+			let prev = Buffer.alloc(w * 4);
+			for (let y = 0; y < ih.h; y++) {
+				const f = ih.raw[y * stride];
+				ih.raw.copy(cur, 0, y * stride + 1, y * stride + 1 + w * 4);
+				for (let x = 0; x < w * 4; x++) {
+					const a = x >= 4 ? cur[x - 4] : 0, b = prev[x], c = x >= 4 ? prev[x - 4] : 0;
+					if (f === 1) cur[x] = (cur[x] + a) & 255;
+					else if (f === 2) cur[x] = (cur[x] + b) & 255;
+					else if (f === 3) cur[x] = (cur[x] + ((a + b) >> 1)) & 255;
+					else if (f === 4) { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); cur[x] = (cur[x] + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255; }
+				}
+				if (y >= w) for (let x = 0; x < w * 4; x += 4) if (cur[x] + cur[x + 1] + cur[x + 2] < 600) ink++;
+				prev = Buffer.from(cur);
+			}
+		}
+		ck('qr66CapInk', ink > 20, 'ink=' + ink);
+		const scan66 = buf ? await Z1.evaluate(async b64 => {
+			const { QRTool } = await import('/modules/qr_tool.js');
+			const bin = atob(b64), u8 = new Uint8Array(bin.length);
+			for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); // CSP: data: fetch 回避（Blob から直接）
+			const bmp = await createImageBitmap(new Blob([u8], { type: 'image/png' }));
+			const c = document.createElement('canvas');
+			c.width = bmp.width;
+			c.height = bmp.height;
+			c.getContext('2d').drawImage(bmp, 0, 0);
+			const v = await QRTool.verifyCanvas(c);
+			return v.ok ? v.data.slice(0, 8) : '';
+		}, buf.toString('base64')).catch(() => '') : '';
+		ck('qr66CapScan', /^https?:/.test(scan66), scan66);
+	}
+
 	const du66 = await Z1.evaluate(() => { // 96px 単色 PNG
 		const c = document.createElement('canvas');
 		c.width = 96;

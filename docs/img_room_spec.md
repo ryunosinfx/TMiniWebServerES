@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.44
+- ステータス: ドラフト v2.45
 - 日付: 2026-11-10
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -2012,3 +2012,23 @@ APP_VER 2.42。
 - camNoPrevBeforeDialog（ダイアログ前は枠なし）/ camPrevShown / camHintShown / camVideoLive（videoWidth>0・DOM 幅≥120・track 1）/ camStoppedOnClose（☓ 閉じで video 除去=track 解放）。スクリーンショット out/img_sec_81_camprev.png。
 - 併せて img-demo の resync 経路を強化（サムネ 30s wait 失敗→reload でセッション喪失し thDiag が null activeCtx でクラッシュしていた経路を、reload 後 90s wait + 同一資格情報の再参加リトライ + thDiag null ガードで自己修復化）。
 - APP_VER 2.44。one バンドル再生成。
+
+## §82（v2.45）: DL 可能 QR PNG への焼付キャプション（プロダクト名+ファイル名）
+
+### 要求
+- ダウンロードできる QR コード画像の下に、1 行空けてプロダクト名とファイル名を入れたい。
+
+### 実装
+- `QRTool.withCaption(src, text)`（modules/qr_tool.js・新規 static）: QR canvas をそのまま上部に配し、**1 行分（字号 fs）空けて**中央揃え 1 行でキャプションを描き、**キャプション（ファイル名）下にもう 1 行空白**を置く新 canvas を返す（要求2 追記。高さ=QR+fs×3 で QR/ファイル名の間とファイル名の下が各 1 行＝字号 fs の対称構成、行内 margin 誤差なし）（白背景塗布で透明回避、fs=max(12, w/18)・幅に収まるまで段階縮小下限 8px）。src 返却は変換不能時のフォールバック。
+- 適用箇所（DL される PNG すべて）:
+  1. `room_app.qrInto` の「QR を PNG ダウンロード」ボタン（部屋設定の URL QR / パスワード QR・接続設定 ws_url_qr.png 共通）→ `ImageRoom <file>`
+  2. `room_app._qrOffer`（v2.38 §66 の作成後 2 枚自動 DL）→ `ImageRoom imgroom-qr-url-<部屋>.png` / `ImageRoom imgroom-qr-pw-<部屋>.png`
+- ファイル名は DL 名と同一文字列を焼付（画面表示と印刷物の対応が一目で分かる）。スクリーン上の QR 表示自体は従来通り（焼付は DL 画像のみ）。
+- 画面上の QR（canvas）と焼付後の QR（PNG）はどちらも `QRTool.verifyCanvas` で復号可能（下部の白地はクワイエットゾーンとして機能、jsQR は画像内 QR 位置を自動検出）。
+
+### テスト（img-spec §66 ブロック拡張・3 検査）
+- `qr66CapH`: DL PNG の IHDR 高さが幅より大（=QR 正方形+焼付帯）。
+- `qr66CapInk`: RGBA8 逆フィルタで y≥w（QR 領域外）の帯のみ黒点計数 >20（ギャップ行は白、テキスト行のみインク）。
+- `qr66CapScan`: 焼付 PNG をページ側 `QRTool.verifyCanvas` にかざし `https://` 先頭の URL がそのまま復号できること。
+- APP_VER 2.45。one バンドル再生成。
+

@@ -96,6 +96,35 @@ export class QRTool {
 		return { ok: !!(res && typeof res.data === 'string'), data: res ? res.data : null };
 	}
 
+	/** v2.45 §82: QR canvas の直下へ「1 行空けて」1 行キャプションを描き、その下にもう 1 行空けた新 canvas を返す。
+	 *  印刷・保存後も「どのプロダクトのどのファイル向け QR か」を人が判別できるようにする焼付。
+	 *  text が幅に収まらない場合は字号を段階縮小（下限 8px）。背景は白で塗る（透明 PNG 回避）。 */
+	static withCaption(src, text) {
+		if (!src || !text || typeof document === 'undefined') return src;
+		const fs0 = Math.max(12, Math.round(src.width / 18));
+		let fs = fs0;
+		const probe = document.createElement('canvas').getContext('2d');
+		for (; fs > 8; fs--) {
+			probe.font = fs + 'px system-ui, sans-serif';
+			if (probe.measureText(String(text)).width <= src.width - 12) break;
+		}
+		const c = document.createElement('canvas');
+		c.width = src.width;
+		// v2.45 要求追記: 空行は「ファイル名の下」。QR → 空き1行 → ファイル名行 → 空き1行（字号 fs で対称に統一）
+		c.height = src.height + fs * 3;
+		const g = c.getContext('2d');
+		if (!g) return src;
+		g.fillStyle = '#fff';
+		g.fillRect(0, 0, c.width, c.height);
+		g.drawImage(src, 0, 0);
+		g.fillStyle = '#222';
+		g.font = fs + 'px system-ui, sans-serif';
+		g.textAlign = 'center';
+		g.textBaseline = 'top';
+		g.fillText(String(text), c.width / 2, src.height + fs);
+		return c;
+	}
+
 	/** canvas → PNG Blob（PNG DL 用、§6.4） */
 	static pngBlob(canvas) {
 		return new Promise((resolve, reject) => {

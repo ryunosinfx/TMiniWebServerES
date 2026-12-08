@@ -2481,7 +2481,8 @@ export class RoomApp {
 					Toast(t('msg.qr.offer.fail'));
 					return;
 				}
-				const b = await QRTool.pngBlob(r.canvas);
+				const cap = QRTool.withCaption(r.canvas, IR.APP_NAME + ' ' + pair[1]); // v2.45 §82: 焼付キャプション
+				const b = await QRTool.pngBlob(cap);
 				if (!b) {
 					Toast(t('msg.qr.offer.fail'));
 					return;
@@ -2610,7 +2611,8 @@ export class RoomApp {
 			const png = Vw.btn(rowq, { class: 'ir-btn' });
 			Vw.sT(png, t('btn.qr.png'));
 			Vw.click(png, async () => {
-				const b = await QRTool.pngBlob(r.canvas);
+				const cap = QRTool.withCaption(r.canvas, IR.APP_NAME + ' ' + (file || 'qr.png')); // v2.45 §82: 1 行空けて焼付（プロダクト名+ファイル名）
+				const b = await QRTool.pngBlob(cap);
 				if (b) this.dl(b, file || 'qr.png', true); // v2.2 §26: 「ダウンロードしました」10 秒
 			});
 			if (note) Vw.add(side, 'div', { class: 'ir-qrnote' }).textContent = note;
