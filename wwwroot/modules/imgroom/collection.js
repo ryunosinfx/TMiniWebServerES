@@ -346,6 +346,21 @@ export class Collection {
 		if (gone) this.emit('changed', { added: [], removed: [h10] });
 		return { purged: true, removedBody: true };
 	}
+	// v2.43 §80: サーバー委譲 — 本体の実削除を伴う自発解除（purge と違い manifest 解除＋本体削除を同時に行う）。
+	// manifest 解除 +（自端末の他部屋 manifest 参照がなければ）bodies/<h10> を実削除。meta は残す
+	// （投稿は mine のまま部屋表示に残り、取得時はサーバー保持者から復元できる）。X は送出しない（他参加者は保持継続）。
+	async release(h10) {
+		const gone = this._manifestRemove(h10);
+		if (await this._otherRoomRefs(h10)) { // 自端末の他部屋 manifest が参照 → 本体温存（解除のみ）
+			await this.saveManifest();
+			if (gone) this.emit('changed', { added: [], removed: [h10] });
+			return { released: true, removedBody: false, entryOnly: true };
+		}
+		await this.store.rm(h10); // bodies/<h10>（未存在は no-op）
+		await this.saveManifest();
+		if (gone) this.emit('changed', { added: [], removed: [h10] });
+		return { released: true, removedBody: true, entryOnly: false };
+	}
 	async _otherRoomRefs(h10) {
 		await OPFS.rd;
 		const self = STORAGE.manifest(this.rid, this.uid);

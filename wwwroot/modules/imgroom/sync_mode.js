@@ -12,7 +12,7 @@ import { Y } from '../../Y.js';
 const AUTODL_DEBOUNCE_MS = 200; // §5.7 autodl.json 保存の debounce
 const IDLE_RECHECK_MS = 250; // アイドル再チェックの安全弁（onProgress が止まった際の復帰）
 const VANISH_WHY = /検証不一致|h10 不一致|不一致|: ?nf|^nf$|not ?found|不存在|abandoned/i; // §9.9 検証失敗・保持者なし=消滅
-const IGNORE_WHY = /cancelled|destroyed/i; // 自前取消・破棄。消滅扱いも失敗扱いもしない
+const IGNORE_WHY = /cancelled|destroyed|取得済み|already|pending/i; // 自前取消・破棄・重複要求ガード。消滅扱いも失敗扱いもしない（v2.43 §80: 取得済みは in-flight 存在=成功側）
 
 export class SyncMode {
 	constructor({ rid, uid, collection, transfer, session, settings, cfg, store } = {}) {
@@ -25,6 +25,7 @@ export class SyncMode {
 		this.store = store || null;
 		this.cfg = { ...CFG, ...(cfg || {}) };
 		this.onProgress = null; // fn(stats) — フッター進捗（lbl.sync.footer）
+		this.onAdopt = null; // fn(h10, ab) — サーバーモードの取得後 adopt（room_app keepAdopt 接続・v2.43 §80）
 
 		this._enabled = false;
 		this._started = false;
@@ -110,6 +111,8 @@ export class SyncMode {
 		this._queue = q;
 		this._total = q.length + this._fetched + this._fails; // 対象 m（manifest 更新で再計算）
 		this._emit();
+		// v2.43 §80 修正: 再構築で対象が増えたら自動で pump（M 受信経路は onManifestUpdate のみ呼ばれ pump が走らず不動だった）
+		if (this._enabled && q.length) this.pump();
 	}
 
 	// ---- 取得ループ（1 件ずつ・ユーザー操作優先）----
@@ -148,7 +151,12 @@ export class SyncMode {
 		const h10 = item.h10;
 		if (!this.transfer || typeof this.transfer.fetch !== 'function') return;
 		try {
-			await this.transfer.fetch({ h10, holders: item.holders.slice(), prio: 0 }); // 自動は最低 prio
+			const ab = await this.transfer.fetch({ h10, holders: item.holders.slice(), prio: 0 }); // 自動は最低 prio
+			if (this.isServer() && this.onAdopt) { // v2.43 §80 補完: サーバーは取得本体を manifest 採用で恒久保持（§5.7 の adopt 欠落を修正）
+				try {
+					await this.onAdopt(h10, ab);
+				} catch (e) { /* 採用失敗は次回再構築で再試行 */ }
+			}
 			this._fetched++;
 			if (this._autodlOn) this._autodlAdd(h10); // §5.7 DL 済み台帳へ登録
 		} catch (e) {
@@ -370,6 +378,7 @@ export class SyncMode {
 		try {
 			if (this.collection && typeof this.collection.holdersOf === 'function') {
 				const h = this.collection.holdersOf(h10);
+				if (h && Array.isArray(h.uids)) return h.uids; // v2.43 §80 修正: holdersOf は {uids,offline,allDeparted} を返す（旧: 配列扱いで常に空 → 自動同期が不動）
 				if (Array.isArray(h)) return h;
 			}
 		} catch (e) { /* it.holders へフォールバック */ }

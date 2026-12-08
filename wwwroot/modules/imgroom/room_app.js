@@ -22,6 +22,7 @@ import { Hibernate } from './hibernate.js';
 import { Collection } from './collection.js';
 import { SheetRoom } from './sheet_room.js';
 import { SyncMode } from './sync_mode.js';
+import { OffloadMode } from './offload_mode.js';
 import { BulkDL } from './bulk_dl.js';
 import { RoomCalendar } from './room_calendar.js';
 import { TagIndex } from './tag_index.js';
@@ -372,7 +373,7 @@ export class RoomApp {
 		e.modeWrap = Vw.div(this.hd, { class: 'ir-row' }); // §5.2 モード切替（server では非表示）
 		// v2.2 §26 → v2.14 §41: ログイン画面でもモード選択可（通常都度/取得保持/同期の select。server セッションでは非表示のまま）
 		e.modeSel = Vw.add(e.modeWrap, 'select', { class: 'ir-hmode' });
-		for (const v of ['normal', 'keep', 'sync']) {
+		for (const v of ['normal', 'keep', 'offload', 'sync']) {
 			const o = Vw.ce('option');
 			o.value = v;
 			e.modeSel.appendChild(o);
@@ -400,6 +401,7 @@ export class RoomApp {
 		e.logout = Vw.btn(this.hd, { class: 'ir-btn warn' }); // ログアウト
 		Vw.click(e.logout, () => this.logout(this.active));
 		this.lblHdr();
+		this.syncHdr(); // v2.43 §80: 初期状態（未参加）で参加_dependent ボタンを即非表示
 		this.usageNow();
 	}
 	lblHdr() { // 言語再描画対応
@@ -408,7 +410,8 @@ export class RoomApp {
 		const mo = e.modeSel.options; // v2.14 §41: ヘッダーモード select（言語切替対応）
 		mo[0].textContent = t('mode.normal.fetch');
 		mo[1].textContent = t('mode.normal.keep');
-		mo[2].textContent = t('hdr.mode.sync');
+		mo[2].textContent = t('mode.offload');
+		mo[3].textContent = t('hdr.mode.sync');
 		const opts = e.lang.options;
 		opts[0].textContent = t('hdr.lang') + ': auto';
 		opts[1].textContent = t('hdr.lang') + ': 日本語';
@@ -483,7 +486,7 @@ export class RoomApp {
 		const disp = v => (v ? '' : 'none');
 		Vw.sS(e.modeWrap, { display: ctx && ctx.mode !== 'server' ? '' : 'none' });
 		if (e.modeSel) e.modeSel.value = ctx && ctx.mode !== 'server' ? ctx.mode : 'normal'; // v2.14 §41
-		for (const k of ['trash', 'bulk', 'logout', 'tgs']) Vw.sS(e[k], { display: ctx ? disp(true) : disp(false) });
+		for (const k of ['trash', 'bulk', 'logout', 'tgs', 'thumbs']) Vw.sS(e[k], { display: ctx ? disp(true) : disp(false) }); // v2.43 §80: thumbs 参加中のみ表示
 		Vw.sS(e.menu, { display: ctx && ctx.room.cr === ctx.uid && (!ctx._crInfo || ctx._crInfo.self) ? '' : 'none' }); // 作成者 §5.3 / v2.30 §57: 鍵自認必須（claim 無き従来部屋は uid フォールバック）のみ §5.3
 	}
 	activeCtx() {
@@ -491,10 +494,11 @@ export class RoomApp {
 	}
 	setModeHdr(m) { // ヘッダー select: 通常（都度）⇄通常（保持）⇄同期（§9.9/v2.14 §41。server セッションでは変更不可）
 		const ctx = this.activeCtx();
-		if (!ctx || ctx.mode === 'server' || !['normal', 'keep', 'sync'].includes(m) || ctx.mode === m) return;
+		if (!ctx || ctx.mode === 'server' || !['normal', 'keep', 'sync', 'offload'].includes(m) || ctx.mode === m) return; // v2.43 §80: offload
 		ctx.mode = m;
 		ctx.sync.enable(m === 'sync');
 		if (ctx.cal) ctx.cal.keep = m === 'keep'; // 即時反映（次回 fetchBody/表示から）
+		if (ctx.offload && m === 'offload') ctx.offload.scanSoon(800); // v2.43 §80: 切替時点で即 sweep
 		if (ctx.foot) Vw.sS(ctx.foot, { display: ctx.sync.enabled ? '' : 'none' });
 		AppSettings.setNested('MODE.' + ctx.rid, m).catch(e => ef(e, 'room_app.mode'));
 		AppSettings.setNested('MODE.nb.' + (ctx.nb || ''), m).catch(e => ef(e, 'room_app.modeNb')); // v2.23 §50
@@ -774,7 +778,7 @@ export class RoomApp {
 		// モード選択（サーバーはログイン時のみ、srvOn=false 部屋では disabled、§5.1/§5.7/§6.8）
 		Vw.add(f, 'label').textContent = t('lbl.mode');
 		const mr = Vw.div(f, { class: 'ir-modes' }); // v2.22 §49: 画面等分のボタン列（CSS grid 4 分）
-		const modes = [['normal', 'mode.normal.fetch'], ['keep', 'mode.normal.keep'], ['sync', 'hdr.mode.sync'], ['server', 'hdr.mode.server']]; // v2.13 §40: keep 追加
+		const modes = [['normal', 'mode.normal.fetch'], ['keep', 'mode.normal.keep'], ['offload', 'mode.offload'], ['sync', 'hdr.mode.sync'], ['server', 'hdr.mode.server']]; // v2.13 §40: keep 追加 / v2.43 §80: offload 追加
 		const radios = {};
 		for (const [m, key] of modes) {
 			const lb = Vw.add(mr, 'label', { class: 'ir-rd' });
@@ -1404,7 +1408,19 @@ export class RoomApp {
 		ctx.sync.onProgress = s => { // §9.9 フッター進捗
 			if (ctx.foot) Vw.sT(ctx.foot, t('lbl.sync.footer', { total: s.total, fetched: s.fetched }));
 		};
+		ctx.sync.onAdopt = (h10, ab) => this.keepAdopt(ctx, h10, ab); // v2.43 §80: サーバー取得分の恒久採用
 		ctx.sync.start();
+		ctx.offload = new OffloadMode({ uid, collection: ctx.collection, transfer: ctx.transfer, session: ctx.session, getMode: () => ctx.mode }); // v2.43 §80: サーバー委譲
+		ctx.offload.onPurged = (h10, r) => {
+			this.usageDirty();
+			if (ctx.cal) ctx.cal.refresh();
+			try {
+				if (ctx.sheet) ctx.sheet.broadcastMNow(); // 自保持索引の再周知（他端末から「私の保持」を外す）
+			} catch (e) {
+				ef(e, 'room_app.offloadM');
+			}
+		};
+		if (mode === 'offload') ctx.offload.scanSoon(2500); // 参加時は roster と他 M 確定待ち
 		await this._creatorFlow(ctx).catch(e => ef(e, 'room_app.creatorFlow')); // v2.20 §47: 作成者クレーム検証/鍵自認（全参加経路共通）
 		ctx.slices = new SliceCache(mode === 'server' ? (cfg.SRV_SCACHE_MAX || 8) : (cfg.SCACHE_MAX || 64));
 		// ---- session フック（契約外・lead 結合設計: hooks 公開プロパティ）----
@@ -1412,16 +1428,24 @@ export class RoomApp {
 			onManifest: list => {
 				ctx.collection.onPeers(list); // 保持者追跡 → §5.5 グレースケール判定
 				ctx.sync.onManifestUpdate(); // §9.9 未所持キュー再構築
+				if (ctx.offload) ctx.offload.scanSoon(); // v2.43 §80: サーバー保持完了の検出
 			},
 			onM: (p, from) => ctx.sheet.onM(p, from),
 			onS: (p, from) => ctx.sheet.onS(p, from),
 			onT: (p, from) => ctx.sheet.onT(p, from),
 			onX: (p, from) => ctx.collection.onDeleteX(p, from), // §9.5 r 除去
-			onJ: (p, from) => ctx.sync.onManifestUpdate(),
+			onJ: (p, from) => { ctx.sync.onManifestUpdate(); if (ctx.offload) ctx.offload.scanSoon(1500); }, // v2.43 §80: md(roster) 変化でも再走査
 			onB: (p, from) => ctx.cal && ctx.cal.refresh(),
 		};
 		// 現行 room_session は M/S/T/X を session.onFrame(p, from, rid) で配線（J/B/C・Q/H/A/G/~chunk は session 内部）。
 		// M は同一 gen のページ連投（§7.4）のため、uid 単位でバースト蓄積してから onManifest を 1 回通す。
+		const syncRebuildSoon = () => {
+			if (ctx._srT) clearTimeout(ctx._srT);
+			ctx._srT = setTimeout(() => {
+				ctx._srT = 0;
+				try { ctx.sync.onManifestUpdate(); } catch (e) { ef(e, 'room_app.syncRebuild'); }
+			}, 250);
+		};
 		ctx.peerMap = new Map(); // h10 -> {uid, idx, cell}（§7.4 sid/p。他端末シートからのサムネイル索引）
 		ctx._mBuf = new Map();
 		ctx._mTmr = null;
@@ -1488,7 +1512,11 @@ export class RoomApp {
 						await Promise.allSettled(ctx._ingests);
 						ctx._ingests = [];
 						hk.onManifest(list);
-						ctx.collection.refreshMetas().then(() => ctx.setItems()).catch(e2 => ef(e2, 'room_app.refreshMetas'));
+						ctx.collection.refreshMetas().then(() => {
+							ctx.setItems();
+							if (ctx.offload) ctx.offload.scanSoon(); // v2.43 §80: meta 確定後に委譲再評価
+							syncRebuildSoon(); // v2.43 §80 修正: meta 反映後にもう一度キュー再構築（onManifestUpdate→自動 pump）
+						}).catch(e2 => ef(e2, 'room_app.refreshMetas'));
 					}, 400);
 				}
 				hk.onM(p, from);
@@ -1526,6 +1554,7 @@ export class RoomApp {
 			this._paintSelf(ctx); // v2.30 §57: 厳格 self 再評価（バッジと作成者設定ボタン）
 			if (ctx.room.cr === ctx.uid) this.pushC(ctx).catch(() => {}); // 追加仕様: 作成者は設定(mx 等)を再配信（cg 同一分は受信側で無視・新規参加者は採用）
 			if (ctx.sheet) ctx.sheet.broadcastMNow(); // §9.4 自保持索引の周知
+			if (ctx.offload) ctx.offload.scanSoon(2000); // v2.43 §80
 			setTimeout(() => { try { this._tagAsk(ctx); } catch (e) { ef(e, 'room_app.tagAsk'); } }, 1500 + Math.random() * 1500); // v2.19 §46: 同期時に部屋タグ登録表を取得（遅延で参加直後の roster 確定を待つ）
 			ctx.setItems();
 			if (this.active === rid) this.renderRoom(rid);
@@ -1539,6 +1568,7 @@ export class RoomApp {
 		});
 		ctx.session.on('participants', list => {
 			ctx.collection.setOnline((list || []).map(x => x.uid));
+			if (ctx.offload) ctx.offload.scanSoon(1500); // v2.43 §80: サーバー参加/離脱で再評価
 			if (ctx.paintParts) ctx.paintParts(list);
 			if (ctx.cal) ctx.cal.refresh(); // 保持者不在グレースケール
 			const lw = ctx.session.lastWarn;
@@ -1888,8 +1918,10 @@ export class RoomApp {
 		try {
 			if (ctx.transfer) ctx.transfer.destroy(); // v1.3.1 C2: 転送状態・タイマ・待機の解放
 			if (ctx._mTmr) clearTimeout(ctx._mTmr); // L5: M バースト遅延
+			if (ctx._srT) clearTimeout(ctx._srT); // v2.43 §80
 			if (ctx.peerMap) ctx.peerMap.clear(); // M2
 			ctx.sync.dispose();
+			if (ctx.offload) ctx.offload.dispose();
 			if (ctx.cal) ctx.cal.destroy();
 			if (ctx.sheet) ctx.sheet.destroy();
 			ctx.slices.releaseAll();

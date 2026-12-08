@@ -925,7 +925,7 @@ input[type="file"]:active::file-selector-button {
 /* v2.22 §49: ログイン画面モードボタン（画面等分・選択色）と記憶チェック */
 .ir-frm .ir-modes {
 	display: grid;
-	grid-template-columns: repeat(4, 1fr);
+	grid-template-columns: repeat(5, 1fr);
 	gap: 6px;
 	width: 100%;
 }

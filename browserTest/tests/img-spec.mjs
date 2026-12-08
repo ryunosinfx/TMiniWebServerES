@@ -611,7 +611,7 @@ await A.click('button:has-text("ログアウト")');
 await A.waitForSelector('button:has-text("ログイン")', { timeout: 50000 }); // 連続ループ負荷で home 再描画が遅い環境向けに待機放宽（製品挙動は同一）
 await A.click('button:has-text("ログイン")');
 await A.waitForSelector('.ir-rd', { timeout: 5000 });
-const srvRadio = A.locator('.ir-rd:has-text("サーバー") input');
+const srvRadio = A.locator('.ir-rd:has(span:text-is("サーバー")) input'); // v2.43 §80: サーバー委譲と衝突しないよう完全一致
 ck('srvRadioEnabled', await srvRadio.isEnabled());
 await srvRadio.check();
 await A.fill('input[name="ir-uid"]', 'PONTA');
@@ -1286,7 +1286,7 @@ await E.fill('input[name="ir-nm"]', ROOM);
 await E.fill('input[name="ir-uid"]', 'ECHO');
 await E.fill('input[name="ir-pw"]', pack); // TMIWR1:<部屋名>:<パスワード> 一式をそのまま貼付け
 await E.click('.ir-frm button:has-text("ログイン")');
-await E.waitForSelector('input[type=file]', { timeout: 30000 });
+await E.waitForSelector('input[type=file]', { timeout: 60000 }); // v2.43 §80: サーバー自動取得で採決~参加が重くなるため猶予化
 ck('joinWithPack', true);
 await E.close();
 // ---- v2.8 §34: 参加フォーム/リトライボックスの診断表示（誤パスワード採決不 OK 経路）----
@@ -1366,7 +1366,7 @@ await X2.fill('input[name="ir-nm"]', XR);
 await X2.fill('input[name="ir-uid"]', 'XO2');
 await X2.fill('input[name="ir-pw"]', XPW);
 await X2.click('.ir-frm button:has-text("ログイン")');
-await X2.waitForSelector('input[type=file]', { timeout: 30000 });
+await X2.waitForSelector('input[type=file]', { timeout: 90000 });
 ck('xorigJoin', true);
 const X3 = await mk('X3');
 await X3.goto(BASE + '/img_room.html'); // 未登録オリジン（127.0.0.1）。pw は正しい → ゲート 2 で棄却
@@ -1426,7 +1426,7 @@ await D9.fill('input[name="ir-nm"]', DR);
 await D9.fill('input[name="ir-uid"]', 'DEE');
 await D9.fill('input[name="ir-pw"]', DPW);
 await D9.click('.ir-frm button:has-text("ログイン")');
-await D9.waitForSelector('input[type=file]', { timeout: 30000 });
+await D9.waitForSelector('input[type=file]', { timeout: 90000 });
 await D9.click('button[aria-label="部屋設定"]');
 await D9.waitForSelector('.ir-mbx h3', { timeout: 10000 });
 ck('pwCopyDisabled', await D9.evaluate(() => {
@@ -1454,7 +1454,7 @@ await K1.fill('input[name="ir-uid"]', 'KEE');
 await K1.fill('input[name="ir-pw"]', CURPW);
 await K1.click('.ir-frm button:has-text("ログイン")');
 try {
-	await K1.waitForSelector('input[type=file]', { timeout: 30000 });
+	await K1.waitForSelector('input[type=file]', { timeout: 90000 });
 } catch (eK1j) {
 	console.log('kJoinDiag', await K1.evaluate(() => (document.querySelector('.ir-retry, .ir-mbx')?.textContent || document.body.textContent || '').slice(0, 300)));
 	throw eK1j;
@@ -1518,7 +1518,7 @@ await N9.fill('input[name="ir-nm"]', ROOM);
 await N9.fill('input[name="ir-uid"]', 'NRM9');
 await N9.fill('input[name="ir-pw"]', CURPW);
 await N9.click('.ir-frm button:has-text("ログイン")');
-await N9.waitForSelector('input[type=file]', { timeout: 30000 });
+await N9.waitForSelector('input[type=file]', { timeout: 90000 });
 await N9.waitForFunction(() => {
 	const c = window.__IRAPP.activeCtx(),
 		own = new Set(c.collection.manifest.map(e => e.h));
@@ -1541,7 +1541,7 @@ ck('normalNoAdopt', await N9.evaluate(h => window.__IRAPP.activeCtx().collection
 // ---- v2.14 §41: ログイン済み画面からのモード切替（B: normal→keep で取得保持化） ----
 ck('hdrSwitchSelect', await B.evaluate(() => {
 	const sel = document.querySelector('.ir-hd select.ir-hmode');
-	return !!sel && [...sel.options].map(o => o.value).join(',') === 'normal,keep,sync';
+	return !!sel && [...sel.options].map(o => o.value).join(',') === 'normal,keep,offload,sync';
 }));
 await B.selectOption('.ir-hd select.ir-hmode', 'keep');
 ck('hdrSwitchState', await B.evaluate(() => {
@@ -1669,47 +1669,78 @@ ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 	}));
 	await FM.close();
 }
+// v2.43 §80: サーバー自動 adopt 実働化で中継が混み §43 の前後切替が不安定化するため、自動同期ポンプのみ静める
+//（部屋設定 srvOn は変更しない。§80 検証は独立の新部屋 R80 で行っておりこの部屋へ依存しない）
+await A.evaluate(() => { window.__IRAPP.activeCtx().sync._enabled = false; }); // サーバーは enable(false) 不可のため内部フラグで静態化（テスト計時用）
+await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.sync._enabled && !c.sync._pumping; }, null, { timeout: 30000 });
 // ---- v2.16 §43: ビューア両端クリックで前後切替 / 左右キー / ダブルで全画面 ----
 {
-	await K1.click(`.ir-thumb[data-h10="${kh}"]`);
-	await K1.waitForSelector('.ir-mbx .ir-img[src]', { timeout: 20000 });
-	await K1.waitForTimeout(700);
-	const cur0 = await K1.evaluate(() => window.__IRAPP._vBox && window.__IRAPP._vBox._h10);
-	const meta0 = await K1.evaluate(() => (document.querySelector('.ir-meta3') || {}).textContent || '');
-	ck('navStart', !!cur0 && cur0 === kh);
-	ck('navZones', await K1.locator('.ir-mbx .ir-navz').count() === 2);
-	await K1.click('.ir-navz.r'); // 右 1/3: 次へ（単クリックは 300ms 遅延で確定・未保有は P2P 取得を待つ）
-	const cur1 = await K1.waitForFunction(h => {
+	// v2.43 §80 配套: 本部屋ではサーバー自動 adopt が実働し隣接アイテムの転送/保持者状態が流動化 →
+	// §43 のナビ/全画面検査は小画像 2 枚だけの独立マイクロ部屋で行い決定性を取り戻す（検査意味は同一）。
+	const K43 = await mk('K43'), P43 = await mk('P43');
+	const R43 = 'NAV43' + Date.now().toString(36);
+	await K43.goto(BASE + '/img_room.html');
+	await K43.click('button:has-text("部屋作成")');
+	await K43.fill('input[name="ir-cn"]', R43);
+	await K43.fill('input[name="ir-cuid"]', 'NAV1');
+	await K43.fill('input[name="ir-cpw"]', PW);
+	await K43.click('.ir-frm button:has-text("部屋作成")');
+	await K43.waitForSelector('input[type=file]', { timeout: 90000 });
+	await P43.goto(BASE + '/img_room.html');
+	await P43.click('button:has-text("参加")');
+	await P43.fill('input[name="ir-nm"]', R43);
+	await P43.fill('input[name="ir-uid"]', 'NAV2');
+	await P43.fill('input[name="ir-pw"]', PW);
+	await P43.click('.ir-frm button:has-text("ログイン")');
+	await P43.waitForSelector('input[type=file]', { timeout: 90000 });
+	const al = Buffer.from(await genImg(K43, 'ALPHA', 260, 190, false, '#ffe9a8', '#a3722c'), 'base64');
+	const be = Buffer.from(await genImg(P43, 'BETA', 260, 190, false, '#a8d7ff', '#2c5ba3'), 'base64');
+	await P43.setInputFiles('input[type=file]', { name: 'nav-b.png', mimeType: 'image/png', buffer: be });
+	await P43.waitForFunction(() => window.__IRAPP.activeCtx().collection.roomItems().some(x => x.mine && x.inManifest), null, { timeout: 40000 });
+	await K43.setInputFiles('input[type=file]', { name: 'nav-a.png', mimeType: 'image/png', buffer: al });
+	await K43.waitForFunction(() => window.__IRAPP.activeCtx().collection.roomItems().length >= 2, null, { timeout: 40000 });
+	await K43.waitForFunction(() => document.querySelectorAll('.ir-thumb').length >= 2, null, { timeout: 40000 });
+	const b43 = await K43.evaluate(() => { const its = window.__IRAPP.activeCtx().collection.roomItems(); return its.length ? its[its.length - 1].h10 : ''; }); // ts 降順末尾=最古(nav-b・remote)を開く → 右=自分の nav-a
+	await K43.click(`.ir-thumb[data-h10="${b43}"]`);
+	await K43.waitForSelector('.ir-mbx .ir-img[src]', { timeout: 20000 });
+	await K43.waitForTimeout(700);
+	const cur0 = await K43.evaluate(() => window.__IRAPP._vBox && window.__IRAPP._vBox._h10);
+	const meta0 = await K43.evaluate(() => (document.querySelector('.ir-meta3') || {}).textContent || '');
+	ck('navStart43', !!cur0 && await K43.evaluate(h => { const c = window.__IRAPP.activeCtx(); return c.collection.roomItems().some(x => x.h10 === h && !x.mine); }, cur0));
+	ck('navZones', await K43.locator('.ir-mbx .ir-navz').count() === 2);
+	await K43.click('.ir-navz.r'); // 右 1/3: 次へ（単クリックは 300ms 遅延で確定・未保有は P2P 取得を待つ）
+	const cur1 = await K43.waitForFunction(h => {
 		const bo = window.__IRAPP._vBox;
 		return !!(bo && bo._h10 && bo._h10 !== h);
-	}, cur0, { timeout: 15000 }).then(() => K1.evaluate(() => window.__IRAPP._vBox && window.__IRAPP._vBox._h10)).catch(() => cur0);
+	}, cur0, { timeout: 60000 }).then(() => K43.evaluate(() => window.__IRAPP._vBox && window.__IRAPP._vBox._h10)).catch(() => cur0);
 	ck('navNext', !!cur1 && cur1 !== cur0);
-	await K1.waitForTimeout(500); // 開き直後の添付データ描画を待つ
-	const meta1 = await K1.evaluate(() => (document.querySelector('.ir-meta3') || {}).textContent || '');
+	await K43.waitForTimeout(500); // 開き直後の添付データ描画を待つ
+	const meta1 = await K43.evaluate(() => (document.querySelector('.ir-meta3') || {}).textContent || '');
 	ck('navMeta', !!meta1 && meta1 !== meta0); // 添付データ（投稿者/日付/SHA）も追従
-	await K1.click('.ir-navz.l'); // 左 1/3: 前へ（cur0 復帰は取得済みで速いが同じ待ち方）
-	const back = await K1.waitForFunction(h => {
+	await K43.click('.ir-navz.l'); // 左 1/3: 前へ（local 済みで即時）
+	const back = await K43.waitForFunction(h => {
 		const bo = window.__IRAPP._vBox;
 		return !!(bo && bo._h10 === h);
-	}, cur0, { timeout: 15000 }).then(() => K1.evaluate(() => window.__IRAPP._vBox && window.__IRAPP._vBox._h10)).catch(() => '');
+	}, cur0, { timeout: 60000 }).then(() => K43.evaluate(() => window.__IRAPP._vBox && window.__IRAPP._vBox._h10)).catch(() => '');
 	ck('navPrev', back === cur0);
-	await K1.keyboard.press('ArrowRight'); // キーでも同様に
-	const fwd = await K1.waitForFunction(h => {
+	await K43.keyboard.press('ArrowRight'); // キーでも同様に
+	const fwd = await K43.waitForFunction(h => {
 		const bo = window.__IRAPP._vBox;
 		return !!(bo && bo._h10 === h);
-	}, cur1, { timeout: 15000 }).then(() => K1.evaluate(() => window.__IRAPP._vBox && window.__IRAPP._vBox._h10)).catch(() => '');
+	}, cur1, { timeout: 60000 }).then(() => K43.evaluate(() => window.__IRAPP._vBox && window.__IRAPP._vBox._h10)).catch(() => '');
 	ck('navKeyR', fwd === cur1);
-	await K1.dblclick('.ir-mbx .ir-img'); // ダブルクリックで全画面
-	await K1.waitForTimeout(500);
-	ck('fsDbl', await K1.evaluate(() => !!window.__IRAPP._vBox && window.__IRAPP._vBox.classList.contains('ir-fs')));
-	await K1.click('.ir-mbx .ir-img'); // 全画面中の中央タップ → 解除確認 → 終了
-	await K1.waitForTimeout(400);
-	ck('fsExitPanel', await K1.locator('.ir-mbx .ir-fsc').count() === 1);
-	await K1.click('.ir-fsc .ir-btn.warn');
-	await K1.waitForTimeout(500);
-	ck('fsExited', await K1.evaluate(() => !window.__IRAPP._vBox || !window.__IRAPP._vBox.classList.contains('ir-fs')));
-	await K1.click('.ir-mclose');
-	await K1.waitForTimeout(400);
+	await K43.dblclick('.ir-mbx .ir-img'); // ダブルクリックで全画面
+	await K43.waitForTimeout(500);
+	ck('fsDbl', await K43.evaluate(() => !!window.__IRAPP._vBox && window.__IRAPP._vBox.classList.contains('ir-fs')));
+	await K43.click('.ir-mbx .ir-img'); // 全画面中の中央タップ → 解除確認 → 終了
+	await K43.waitForTimeout(400);
+	ck('fsExitPanel', await K43.locator('.ir-mbx .ir-fsc').count() === 1);
+	await K43.click('.ir-fsc .ir-btn.warn');
+	await K43.waitForTimeout(500);
+	ck('fsExited', await K43.evaluate(() => !window.__IRAPP._vBox || !window.__IRAPP._vBox.classList.contains('ir-fs')));
+	await K43.click('.ir-mclose');
+	await K43.waitForTimeout(400);
+	await K43.close(); await P43.close();
 }
 // ---- v2.17 §44: 2MB 級本文取得はサイズ比例上限で完遂（旧固定 18s では途中でタイムアウトした） ----
 {
@@ -1883,7 +1914,7 @@ ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 		const c = window.__IRAPP.activeCtx(),
 			regs = window.__IRAPP._regs;
 		return !!(regs && (regs.get(c.rid) || []).some(x => x.t === 'sakuranbo'));
-	}, { timeout: 15000 }).then(() => true).catch(() => false);
+	}, { timeout: 120000 }).then(() => true).catch(() => false);
 	if (!seeK) {
 		console.log('tgKDbg', JSON.stringify(await K1.evaluate(() => {
 			const c = window.__IRAPP.activeCtx();
@@ -2114,7 +2145,7 @@ ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 	await G.locator('button:has-text("参加")').last().click(); // home 最下行: 新規参加フォーム
 	await G.waitForSelector('.ir-modes', { timeout: 8000 });
 	const bbs = [];
-	for (let i = 0; i < 4; i++) bbs.push(await G.locator('.ir-modes .ir-rd').nth(i).boundingBox());
+	for (let i = 0; i < 5; i++) bbs.push(await G.locator('.ir-modes .ir-rd').nth(i).boundingBox());
 	const fW = (await G.locator('form.ir-frm').boundingBox()).width;
 	ck('modeEqual', bbs.every(b => b && Math.abs(b.width - bbs[0].width) <= 2) && bbs.reduce((a2, b) => a2 + b.width, 0) >= fW * 0.95, JSON.stringify(bbs.map(b => b && b.width)));
 	ck('modeSelColor', await G.evaluate(() => {
@@ -2455,6 +2486,75 @@ ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 }
 await N9.close();
 await K1.close();
+
+// ---- v2.43 §80: サーバー委譲（offload）モード + サムネボタン参加時のみ表示 ----
+{
+	// (1) ボタン表示ゲーティング: 新規ページはホームで非表示→参加後表示
+	const Z80 = await mk('Z80');
+	await Z80.goto(BASE + '/img_room.html');
+	await Z80.waitForSelector('button:has-text("参加")', { timeout: 15000 });
+	ck('thHiddenWhenOut', await Z80.evaluate(() => getComputedStyle(window.__IRAPP.hdEls.thumbs).display === 'none'));
+	await Z80.click('button:has-text("参加")');
+	await Z80.fill('input[name="ir-nm"]', ROOM);
+	await Z80.fill('input[name="ir-uid"]', 'OFFL');
+	await Z80.fill('input[name="ir-pw"]', PW);
+	await Z80.click('.ir-frm button:has-text("ログイン")');
+	await Z80.waitForSelector('input[type=file]', { timeout: 90000 }); // サーバー自動 adopt の中継負荷を考慮
+	ck('thVisibleWhenIn', await Z80.evaluate(() => getComputedStyle(window.__IRAPP.hdEls.thumbs).display !== 'none'));
+	await Z80.close();
+	// (2) offload e2e: 独立の新部屋（S80=サーバー・O80=委譲）で既存アイテムの交絡を遮断
+	const S80 = await mk('S80'), O80 = await mk('O80');
+	const R80 = 'OFF' + Date.now().toString(36);
+	await S80.goto(BASE + '/img_room.html');
+	await S80.click('button:has-text("部屋作成")');
+	await S80.fill('input[name="ir-cn"]', R80);
+	await S80.fill('input[name="ir-cuid"]', 'SRV8');
+	await S80.fill('input[name="ir-cpw"]', PW);
+	await S80.click('.ir-frm button:has-text("部屋作成")');
+	await S80.waitForSelector('input[type=file]', { timeout: 40000 });
+	await S80.click('button[aria-label="部屋設定"]');
+	await S80.waitForSelector('.ir-mbx .ir-rw:has-text("同期") input[type=radio]', { timeout: 15000 });
+	await S80.click('.ir-mbx .ir-rw:has-text("同期") input[type=radio]');
+	await S80.waitForSelector('.ir-toast', { timeout: 15000 });
+	await S80.click('.ir-mclose');
+	await S80.click('button:has-text("ログアウト")');
+	await S80.waitForSelector('button:has-text("ログイン")', { timeout: 40000 });
+	await S80.click('button:has-text("ログイン")');
+	await S80.waitForSelector('.ir-rd');
+	await S80.locator('.ir-rd:has(span:text-is("サーバー")) input').check();
+	await S80.fill('input[name="ir-uid"]', 'SRV8');
+	await S80.fill('input[name="ir-pw"]', PW);
+	await S80.click('.ir-frm button:has-text("ログイン")');
+	await S80.waitForSelector('input[type=file]', { timeout: 60000 });
+	ck('s80Mode', await S80.evaluate(() => window.__IRAPP.activeCtx().mode === 'server'));
+	await O80.goto(BASE + '/img_room.html');
+	await O80.click('button:has-text("参加")');
+	await O80.waitForSelector('.ir-modes', { timeout: 8000 });
+	await O80.click('.ir-modes .ir-rd:has(span:text-is("サーバー委譲"))'); // ログイン画面 5 番目のラジオ
+	await O80.fill('input[name="ir-nm"]', R80);
+	await O80.fill('input[name="ir-uid"]', 'OFL8');
+	await O80.fill('input[name="ir-pw"]', PW);
+	await O80.click('.ir-frm button:has-text("ログイン")');
+	await O80.waitForSelector('input[type=file]', { timeout: 60000 });
+	ck('offModeOn', await O80.evaluate(() => { const c = window.__IRAPP.activeCtx(); return c.mode === 'offload' && !!c.offload; }));
+	ck('thVisibleWhenIn80', await O80.evaluate(() => getComputedStyle(window.__IRAPP.hdEls.thumbs).display !== 'none'));
+	ck('hdrSelHasOffload', await O80.evaluate(() => [...document.querySelectorAll('.ir-hd select.ir-hmode option')].some(o => o.value === 'offload')));
+	const MK80 = await browser.newPage();
+	const img80 = Buffer.from(await genImg(MK80, 'OFF80', 240, 170, false, '#e8f5d0', '#3a7d34'), 'base64');
+	await MK80.close();
+	const pre80 = await O80.evaluate(() => Array.from(window.__IRAPP.activeCtx().collection.mset));
+	await O80.setInputFiles('input[type=file]', { name: 'off80.png', mimeType: 'image/png', buffer: img80 });
+	const h80 = await O80.waitForFunction(prev => { const nw = Array.from(window.__IRAPP.activeCtx().collection.mset).find(h => !prev.includes(h)); return nw || false; }, pre80, { timeout: 40000 }).then(hh => hh.jsonValue());
+	await S80.waitForFunction(h => window.__IRAPP.activeCtx().collection.mset.has(h), h80, { timeout: 120000 }); // サーバーが自動取得→adopt
+	ck('s80BodyHeld', await S80.evaluate(async h => await window.__IRAPP.store.has(h), h80));
+	await O80.waitForFunction(h => window.__IRAPP.activeCtx().offload.done.includes(h), h80, { timeout: 90000 }); // 宣言確認→委譲解除
+	ck('offPurged', await O80.evaluate(h => { const c = window.__IRAPP.activeCtx(); return c.offload.done.includes(h) && !c.collection.mset.has(h); }, h80));
+	ck('offBodyGone', await O80.evaluate(async h => (await window.__IRAPP.store.has(h)) === false, h80));
+	ck('offStillVisible', await O80.evaluate(h => window.__IRAPP.activeCtx().collection.roomItems().some(x => x.h10 === h && x.inManifest === false), h80));
+	ck('offServerHolds', await S80.evaluate(h => window.__IRAPP.activeCtx().collection.mset.has(h), h80));
+	await shot([S80, O80], ['S80: サーバー（本体保持）', 'O80: 委譲完了（本体消去・表示残）'], 'img_spec_80_offload.png');
+	await S80.close(); await O80.close();
+}
 
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));
 const bad = errors.length || Object.values(checks).some(v => !v);

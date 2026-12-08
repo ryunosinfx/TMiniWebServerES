@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.42
+- ステータス: ドラフト v2.43
 - 日付: 2026-11-10
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -652,7 +652,7 @@ msg  ≒ 11.0 KB
 
 | 項目 | 初期 | 意味 |
 | --- | --- | --- |
-| `MODE.<rid>` | `normal` | 部屋別のモード状態: `normal`/`sync`/`server`（§9.9, §5.7。server の変更はログイン画面のみ） |
+| `MODE.<rid>` | `normal` | 部屋別のモード状態: `normal`/`keep`(§41)/`offload`(§80)/`sync`/`server`（§9.9, §5.7。server の変更はログイン画面のみ） |
 | `roomLogin.<rid>` | null | プロファイル内のログイン中セッション `{uid, mode, ts}`（§9.12） |
 | `lastSweep` | 0 | 前回ゴミ箱スイープ実行時刻（§9.8。起動ごとに実行判定） |
 
@@ -1969,3 +1969,29 @@ APP_VER 2.42。
 - 報告: `caddy reverse-proxy --from 192.168.2.8:8443 --to 127.0.0.1:8080 --disable-redirects` で `Error: unknown flag: --disable-redirects`。
 - 実測（caddyserver.com 静的バイナリ 8 版）: **v2 安定版は 2.0.0〜2.11.9 の全版でフラグ登録済み**（"automatic HTTP->HTTPS redirects are disabled" を確認）。Caddy 1.x はこのサブコマンド自体が無く別エラー（Unknown directive）。したがって当該エラーは **beta/rc 等の非安定版・フォーク/再パッケージ**のサイン。`caddy version`/`which caddy` 確認を案内。
 - 全 v2 共通の代替（実測 2.0.0・2.11.9 で https 200）: Caddyfile 法 — グローバル `auto_https disable_redirects` + `local_certs`、`caddy run --config ImgrmCaddyfile --adapter caddyfile`（2.0 系は --adapter 必須）。Setup.md A3・CertTrust トラブル表・landing H2 に反映。
+
+## §80（v2.43）: サーバー委譲（offload）投稿モード + 「サムネだけ取得」の参加中限定表示
+
+### 要求
+- 参加者にサーバーモードがいる部屋で、投稿後に自分のコピーを OPFS から消す投稿モードを追加。
+- 「サムネだけ取得」ボタンは部屋参加中のときだけ表示。
+
+### offload モード（`mode.offload`/「サーバー委譲」/login ラジオ 5 番目・ヘッダー select にも）
+- 挙動: 投稿→通常どおり共有（manifest+本体保存）。サーバーモード参加者（J フレームの `md` から session.state.participants で判別）の誰かが自分の h10 を manifest 宣言（=取得検証完了・adopt）したのを確認後、`Collection.release(h10)` で**自端末から削除**。
+- `release(h10)`: manifest 解除 +（自端末の**他部屋** manifest 参照がなければ）`bodies/<h10>` を実削除。**meta は保持**（投稿は mine のまま部屋表示に残り、将来のビューア取得で復元可）。他部屋参照ありは本体温存（entryOnly）。ゴミ箱フロー(purge)とは独立（X は送出しない—他参加者は保持継続）。
+- `OffloadMode`（modules/imgroom/offload_mode.js）: `scan()` は roomItems の mine∧inManifest∧非trash∧未 done の各 h10 について、transfer の in/out/queue touch を除外し、holdersOf(h10).uids に**サーバーモード参加者**が含まれる場合のみ release。トリガ = M burst（hooks.onManifest + refreshMetas 確定後）、J 受信、authOk、participants 変化、モード切替。サーバが居ない/取得未了では絶対に消さない。
+- 注意: 同一セッションで同一 h10 を再投稿した分は done 台帳により自動解除対象外（手動ゴミ箱は可）。md はログイン時の J でしか更新されない（サーバー側はモード固定なので実害なし）。
+
+### サムネだけ取得ボタン
+- `syncHdr()` の参加_dependent 配列に `thumbs` を追加（未参加=display:none）。`mkShell()` 末尾で即 `syncHdr()` を呼び初期（ホーム）状態でも非表示。
+
+### 潜在バグ 3 件の修正（この機能の実測で発覚・§5.7/§9.9 の自動取得は従来ほぼ不動だった）
+1. `SyncMode._holders` が `holdersOf()` の戻り値（`{uids,offline,allDeparted}`）を配列扱い → 常に空 → 自動同期キューが常に 0。uids を参照するよう修正。
+2. M 受信経路は `onManifestUpdate()` のみで **pump が走らない**上、`_ingestMeta`→`refreshMetas()` 完了前の再構築で meta 未反映 → キューに載らない。`onManifestUpdate` 末尾で自動 pump + room_app の refreshMetas 完了後に 250ms デバウンスで再構築（syncRebuildSoon）。
+3. サーバーモードの自動取得は fetch するだけで**本体を保存・adopt していなかった**（§5.7「サーバー側保存」未達）。`SyncMode.onAdopt(h10,ab)` フック+room_app の `keepAdopt` 接続（isServer 時のみ、bodies 保存+manifest adopt+シート再構築/M 配信）で恒久保持。
+
+### テスト（img-spec.mjs +11 検査・独立新部屋で交絡遮断）
+- ゲーティング: thHiddenWhenOut（ホームで none）/ thVisibleWhenIn（参加後表示）。
+- offload e2e（S80=サーバー・O80=委譲の新部屋）: s80Mode / offModeOn（mode+ctx.offload）/ thVisibleWhenIn80 / hdrSelHasOffload / s80BodyHeld（サーバーが本体恒久保存）/ offPurged（done に h10+mset 消滅）/ offBodyGone（store.has=false）/ offStillVisible（meta 残り・inManifest=false）/ offServerHolds。
+- 併存影響: サーバー自動 adopt 実働化で中継負荷が増えたため、(a) 各部屋ログイン待機を 60〜90s に緩和、(b) **§43（ビューア前後切替/全画面）は小画像 2 枚の独立マイクロ部屋（NAV43）で検証**するよう移設（本部屋の保持者/転送状態の変動から切り離し決定性確保。§43 前の本部屋で `sync._enabled=false` の静的化も併用）、(c) srvRadio セレクタは `span:text-is("サーバー")` 完全一致（サーバー委譲と衝突回避）、(d) ヘッダー select 期待値 `normal,keep,offload,sync`、モードラジオ 5 化（境界検査 i<5）。
+- i18n: `mode.offload`（サーバー委譲/Server offload）, `mode.say.offload`（ja/en）。CSS: login モード grid repeat(5,1fr)。one バンドル再生成必須。APP_VER 2.43。
