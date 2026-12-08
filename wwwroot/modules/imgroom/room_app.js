@@ -2230,6 +2230,28 @@ export class RoomApp {
 		});
 		im.onload = paintSz;
 		setZoom(0);
+		// v2.46 §86: 縦長画像でもモーダルの下端（ボタン行等）を画面内に収める。
+		// fit 時に「モーダル高さ − 画像以外の行の実測高さ」を --fit-h として指定し、
+		// 画像側を縮める（CSS 固定予算 260px は行の増減で溢れていた）。
+		const fitNow = () => {
+			if (!box.isConnected || !wrap.classList.contains('fit') || box.classList.contains('ir-fs')) return;
+			const cs = getComputedStyle(box),
+				pad = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((t, k) => t + (parseFloat(cs[k]) || 0), 0);
+			let others = 0;
+			for (const el of box.children) {
+				if (el === wrap || el.classList.contains('ir-fsc')) continue;
+				const st = getComputedStyle(el);
+				others += el.offsetHeight + (parseFloat(st.marginTop) || 0) + (parseFloat(st.marginBottom) || 0);
+			}
+			box.style.setProperty('--fit-h', Math.max(160, box.clientHeight - pad - others) + 'px');
+		};
+		const fitOnResize = () => {
+			if (!box.isConnected) return window.removeEventListener('resize', fitOnResize);
+			fitNow();
+		};
+		setTimeout(fitNow, 0);
+		im.addEventListener('load', fitNow);
+		window.addEventListener('resize', fitOnResize);
 		// ---- 全画面表示 & スライドショー（追加仕様 v1.8 §22）----
 		box._h10 = h10;
 		const fsr = Vw.add(box, 'div', { class: 'ir-row ir-fsrow' });
@@ -2274,6 +2296,7 @@ export class RoomApp {
 				box._fsc = null;
 				this.slStop();
 				Vw.tC(box, 'ir-fs', false);
+				setTimeout(fitNow, 0);
 				try {
 					if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
 				} catch (e) { /* 非対応環境は無視（アプリ内オーバーレイが本体） */ }

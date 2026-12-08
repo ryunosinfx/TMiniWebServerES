@@ -308,6 +308,7 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// §86 v2.46: 縦長画像モーダルは fit 時の画像高さ上限を「モーダル高さ−その他行の実測値」(--fit-h, JS 計測) に変更、下端をスクロールなしで視界へ。native/zoom は従来通り。img-mobile tallModalFits
 // §85 v2.45: 転送中断根因 = MAX_CONN の LRU 追い出しが応答送信中接続を destroy。既定 10 維持+TMWS_MAX_CONN ノブ（プロキシ併用は 256 推奨）+送出完了 2s 無活動ゾンビ接続の自前解放。close 遅延 100ms・ガードは chat POST 喪失のため元運用。Caddy 側設定は変更不要
 // §84 v2.45: HTTP 送出保証 = 新規スイート browserTest/tests/http-10m.mjs（:8123 自前起動・4KiB チャンク配信の 48 回送出ハッシュ一致/平均 0.16s、RSS プラトー判定・6 並列低メモリ・abort 後 _conns=0・fd 増減なし）。**サーバー修正 1 箇所（ユーザー承認）**: TMiniWebServerUtil.rfNode の fs.open 失敗時に r() 未呼び出しで await が永久ハング→接続/Promise 残留リーク、return r() で解消（検査 rfNodeErrResolves で固定）。dev サーバー反映には再起動。
 // §83 v2.45: 10MiB 転送保証 = 新規スイート browserTest/tests/img-10m.mjs（8 検査・固定シードノイズ PNG 9.9MB・ビューア P2P 取得でバイト一致/OPFS 保持/再読即応、~3 分）。境界契約: WS 1 メッセージ MAX_MSG_SIZE 16KiB（サーバー）に対し p2p_file MAX_FRAME 15000B で自粛（CHUNK_RAW は 8192 既定・増やさない）。受信 budget=REQ+STALL+c×(GAP+60)（§44）が遅い回線で不足時は ir_const 側（GAP/budget）で吸収、サーバー無変更。

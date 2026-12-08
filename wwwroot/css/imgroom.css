@@ -371,11 +371,16 @@ body {
 	display: flex;
 	justify-content: center;
 	overflow: hidden;
+	/* v2.46 §86: 高さ上限は JS が --fit-h（モーダル内の残り高さ）で実測指定。
+	   未設定時 fallback は dvh（スマホ URL バー分を差し引き下端を画面内に収める）。
+	   古いブラウザは dvh を丸ごと無効化扱いで 1 つ前の行（vh）へ退避する。 */
 	max-height: max(160px, calc(92vh - 260px));
+	max-height: var(--fit-h, max(160px, calc(100dvh - 300px)));
 }
 .ir-imgwrap.fit img {
 	max-width: 100%;
 	max-height: max(160px, calc(92vh - 260px));
+	max-height: var(--fit-h, max(160px, calc(100dvh - 300px)));
 	display: block;
 	margin: 0 auto;
 }

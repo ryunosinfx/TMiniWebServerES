@@ -233,6 +233,41 @@ if (h2) {
 	await shot('img_mob_8_100k_viewer.png');
 	await p.click('.ir-mclose');
 }
+// ---- v2.46 §86: 縦長画像でもモーダル下端（ボタン行）をスクロール無しで視界に ----
+const hT = await p.evaluate(async () => {
+	const c = window.__IRAPP.activeCtx(),
+		cc = document.createElement('canvas');
+	cc.width = 300;
+	cc.height = 900;
+	const g = cc.getContext('2d');
+	g.fillStyle = '#2a5';
+	g.fillRect(0, 0, 300, 900);
+	const b = await new Promise(r => cc.toBlob(r, 'image/png'));
+	const res = await c.collection.share(new File([b], 'tall86.png', { type: 'image/png' }), { name: 'tall86', mime: 'image/png' });
+	return res.h10;
+});
+await p.waitForTimeout(800);
+await p.click(`.ir-thumb[data-h10="${hT}"]`);
+await p.waitForSelector('.ir-mbx img[src]', { timeout: 30000 });
+await p.waitForTimeout(700);
+const t86 = await p.evaluate(() => {
+	const box = document.querySelector('.ir-mbx'),
+		im = box.querySelector('.ir-imgwrap img'),
+		rb = box.getBoundingClientRect(),
+		rs = (box.querySelector('.ir-fsrow') || box.querySelector('.ir-mbtns')).getBoundingClientRect();
+	return {
+		boxBottom: Math.round(rb.bottom),
+		rowBottom: Math.round(rs.bottom),
+		vh: innerHeight,
+		ih: Math.round(im.getBoundingClientRect().height),
+		nh: im.naturalHeight,
+		modeFit: box.querySelector('.ir-imgwrap').classList.contains('fit'),
+		scrollY,
+	};
+});
+ck('tallModalFits', t86.boxBottom <= t86.vh + 1 && t86.rowBottom <= t86.vh + 1 && t86.ih >= 100 && t86.ih < t86.nh && t86.modeFit, JSON.stringify(t86));
+await shot('img_mob_10_tall86.png');
+await p.click('.ir-mclose');
 ck('noPageErrors', errors.length === 0, errors.slice(0, 3).join(' | '));
 if (fails.length) {
 	console.log('MOBILE FAIL:', fails.join(','));
