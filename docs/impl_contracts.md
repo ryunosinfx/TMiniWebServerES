@@ -308,6 +308,7 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// §88 v2.48: 複数登録は collection.beginBatch/endBatch で share の changed を末尾 1 回に合成（サムネイル更新 setItems・同期 pump を 1 回へ）。finally で必ず解く。img-spec batchChangedOnce
 // §87 v2.47: 一括DL/サムネだけ取得/タグ同期=フォント50%・pre-line 2 行化（locale \n）・高さ維持(min-height 40)+data-act フック。スマホ幅は左スペース 16→2px(media ≤767)
 // §86 v2.46: 縦長画像モーダルは fit 時の画像高さ上限を「モーダル高さ−その他行の実測値」(--fit-h, JS 計測) に変更、下端をスクロールなしで視界へ。native/zoom は従来通り。img-mobile tallModalFits
 // §85 v2.45: 転送中断根因 = MAX_CONN の LRU 追い出しが応答送信中接続を destroy。既定 10 維持+TMWS_MAX_CONN ノブ（npm server 系は既定 256、スイート fixture は 10 上書き）+送出完了 2s 無活動ゾンビ接続の自前解放。close 遅延 100ms・ガードは chat POST 喪失のため元運用。Caddy 側設定は変更不要

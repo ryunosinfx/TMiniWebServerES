@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.47
+- ステータス: ドラフト v2.48
 - 日付: 2026-12-08
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -2192,3 +2192,21 @@ APP_VER 2.42。
 - テスト: img-spec のタグ同期セレクタ 2 箇所を `button[data-act="tgsync"]` へ更新
   （has-text「一括 DL」は Playwright の空白正規化で従来通り一致、has-text「サムネ」も一致）。
   実測記録: 390×844 で thLeft=2、ボタン h=41・font-size 7px・lines=2。
+
+## §88（v2.48）: 複数画像登録 — 全アップロード完了後にサムネイル更新と同期処理を 1 回
+- 要求: 複数画像を一度に登録する際、1 枚ずつサムネイル更新と同期処理が走るのをやめ、
+  すべての画像のアップロード完了後にまとめて 1 回走らせる。
+- 原因: `collection.share()` が 1 枚ごとに `emit('changed')` しており、その購読者
+  （room_app の setItems=サムネイル再生成、sync_mode の onManifestUpdate+pump）が
+  1 枚ごとに発火していた。§19 の `defer: true` は manifest 保存のみの遅延で発火は止めなかった。
+- 実装（`collection.js` + `room_app.js`）:
+  - `beginBatch()/endBatch()`（depth 計数で入れ子可）。batch 中の `share()` は
+    `added` を蓄積して `changed` を発火しない。`endBatch` で合成 1 回発火。
+  - アップロードハンドラはループ全体を begin/end で囲む（finally で確実に解くため
+    `batched` フラグは try の**外側**で宣言 — try 内だと finally から見えず ReferenceError）。
+    順序: 全 share → saveManifest → sheet.rebuild（queueBroadcast）→ endBatch（合成 changed →
+    setItems 1 回 + 同期 pump 1 回）。
+  - 単発経路（keepAdopt/addRoom/タグ更新等の非 batch）の `changed` 挙動は不変。
+- テスト（img-spec 末尾 `batchChangedOnce`）: collection.emit を計装し、2 枚同時
+  setInputFiles → added を含む `changed` の発火が**ちょうど 1 回**（added 2 件合成）を確認。
+  1 枚ずつ発火する旧挙動なら 2 回になって落ちる。

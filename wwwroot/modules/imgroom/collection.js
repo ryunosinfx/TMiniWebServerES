@@ -141,9 +141,30 @@ export class Collection {
 		this.metas.set(h10, meta);
 		const newEntry = this._manifestAdd(meta);
 		// v1.5 §19: manifest 未保存の潜在バグ修正（旧: trash/purge まで未保存）。defer=true で一括共有の末に 1 回保存（fsync 回数節約）
+		// v2.48 §88: beginBatch/endBatch 中は 'changed' 発火をendBatch（=全画像の
+		// アップロード完了）まで遅延し、added を 1 回のイベントに合成する。
+		// マルチアップロードでサムネイル更新(setItems)と同期処理(onManifestUpdate/pump)
+		// が 1 枚ごとに走る原因はこの多重発火だった。
+		if (this._bN) {
+			if (newEntry) (this._bAdded = this._bAdded || []).push(h10);
+			return { h10, newEntry };
+		}
 		if (newEntry && !defer) await this.saveManifest();
 		this.emit('changed', { added: newEntry ? [h10] : [], removed: [] });
 		return { h10, newEntry };
+	}
+
+	// v2.48 §88: 複数共有のまとめ。upロード経路が beginBatch/endBatch を囲み、
+	// endBatch で蓄積 added/removed を 1 回の 'changed' に合成（入れ子 depth 可）。
+	beginBatch() {
+		this._bN = (this._bN || 0) + 1;
+	}
+	endBatch() {
+		if (!this._bN || --this._bN > 0) return;
+		const added = [...new Set(this._bAdded || [])],
+			removed = [...new Set(this._bRemoved || [])];
+		this._bAdded = this._bRemoved = null;
+		if (added.length || removed.length) this.emit('changed', { added, removed });
 	}
 
 	// ---- §9.5 複数部屋への同一画像(r マージ) ----

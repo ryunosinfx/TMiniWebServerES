@@ -1713,6 +1713,8 @@ export class RoomApp {
 			if (!files.length) return;
 			fi.disabled = true;
 			ctx._sharing = true; // 退避の安全点判定（転送中はリロードしない）
+			// v2.48 §88: 複数枚登録は全共有完了後にサムネイル更新・同期処理を 1 回
+			let batched = false; // finally から見えるスコープで宣言（try 内だと ReferenceError）
 			try {
 				let shared = 0;
 				// 部屋毎アップロード上限（追加仕様: C 配信で最新化）
@@ -1720,6 +1722,12 @@ export class RoomApp {
 				// §17 大きな画像・形式ポリシー（v1.4）: 非対応形式は即お断り。256MB 超確実も即お断り。
 				// 上限超（既定 10MB）は JPEG 縮小変換での共有を確認。
 				const MX_HARD = 256 * 1048576;
+				try {
+					ctx.collection.beginBatch();
+					batched = true;
+				} catch (e) {
+					ef(e, 'room_app.beginBatch');
+				}
 				const OKM = { 'image/png': 1, 'image/jpeg': 1, 'image/webp': 1, 'image/gif': 1, 'image/bmp': 1, 'image/avif': 1 };
 				for (const f of files) {
 					const mx = ctx.collection.cfg.MAX_IMG_BYTES;
@@ -1775,6 +1783,8 @@ export class RoomApp {
 			} catch (e) {
 				ef(e, 'room_app.share');
 				Toast(t('msg.share.fail'));
+			} finally {
+				if (batched) ctx.collection.endBatch(); // §88: 全経路で確実に解く（合成 'changed' 発火）
 			}
 			ctx._sharing = false;
 			fi.value = '';

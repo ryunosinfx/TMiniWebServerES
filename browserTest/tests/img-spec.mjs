@@ -2613,6 +2613,31 @@ await K1.close();
 	await S80.close(); await O80.close();
 }
 
+{ // v2.48 §88: 複数画像登録 — サムネイル更新と同期処理は全アップロード後に 1 回
+	const pre88 = await A.evaluate(() => Array.from(window.__IRAPP.activeCtx().collection.mset));
+	await A.evaluate(() => {
+		const c = window.__IRAPP.activeCtx().collection, o = c.emit.bind(c);
+		window.__ch88 = [];
+		c.emit = (ev, d) => {
+			if (ev === 'changed' && ((d && d.added) || []).length) window.__ch88.push(d.added.slice());
+			return o(ev, d);
+		};
+	});
+	const f88a = Buffer.from(await genImg(A, 'M88A', 140, 100, false, '#ddeeff', '#335588'), 'base64'),
+		f88b = Buffer.from(await genImg(A, 'M88B', 140, 100, false, '#ffdddd', '#883333'), 'base64');
+	await A.setInputFiles('input[type=file]', [
+		{ name: 'm88a.png', mimeType: 'image/png', buffer: f88a },
+		{ name: 'm88b.png', mimeType: 'image/png', buffer: f88b },
+	]);
+	await A.waitForFunction(prev => window.__IRAPP.activeCtx().collection.mset.size >= prev.length + 2, pre88, { timeout: 45000 });
+	await A.waitForFunction(() => (window.__ch88 || []).length >= 1, null, { timeout: 15000 });
+	await A.waitForTimeout(600); // 漏れ発火（1 枚ごとの旧挙動）を検出するための猶予
+	const ch88 = await A.evaluate(() => window.__ch88);
+	const total88 = ch88.reduce((t, a) => t + a.length, 0);
+	ck('batchChangedOnce', ch88.length === 1 && total88 >= 2 && ch88[0].length >= 2, JSON.stringify(ch88));
+	await A.evaluate(() => { const c = window.__IRAPP.activeCtx().collection; delete c.emit; }); // 計装解除（prototype へ復帰）
+}
+
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));
 const bad = errors.length || Object.values(checks).some(v => !v);
 console.log(bad ? 'SPEC INCOMPLETE' : 'SPEC OK');
