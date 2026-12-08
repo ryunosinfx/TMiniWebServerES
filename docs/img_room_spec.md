@@ -2032,3 +2032,31 @@ APP_VER 2.42。
 - `qr66CapScan`: 焼付 PNG をページ側 `QRTool.verifyCanvas` にかざし `https://` 先頭の URL がそのまま復号できること。
 - APP_VER 2.45。one バンドル再生成。
 
+## §83（v2.45）: 単一画像 10MiB 転送保証テスト（img-10m.mjs 新規スイート）
+
+### 要求
+- サーバー側（WS リレー）で一定以上のサイズのファイル送信が途中で中断する現象が報告。
+  創出可能上限（既定 MAX_IMG_BYTES = 10MiB）まで転送が保証されることをテストケースで確認したい。
+
+### 検証結果（dev サーバー・loopback Chromium・既定設定）
+- 新規スイート **browserTest/tests/img-10m.mjs**（第 14 スイート、単独 ~3 分）:
+  1. `room10Created` 作成時 cfg.MAX_IMG_BYTES ≥ 10MiB（既定 10240KB が保持されること）
+  2. `genBig10` 固定シード（mulberry32）ノイズ PNG で 10MiB 以下 85% 以上の最悪ケース画像生成（実測 9,944,075B / 1700px 四方）
+  3. `post10Accepted` / `post10Size` 投稿受理と meta.l/s（原文/gzip 長）記録（2.1s）
+  4. `recv10Viewer` B がビューア開で P2P 本体取得 — **124.8s で完了**（時間予算 = 30s + chunk 数×300ms）
+  5. `recv10Bytes` 受信バイト数 = 9,944,075 **完全一致**（h10 検証通過＝content-address 保存）
+  6. `recv10Stored` OPFS 本文保持（閲覧側の manifest 非追加 inMan:false は正常仕様）
+  7. `refetch10Local` 再取得は OPFS ローカル即応（16ms）
+  8. `noPageErrors` ページエラー・コンソールエラーなし（中断＝WS close/再送暴走が無い証拠）
+- 結論: **既定 CHUNK_RAW 8192 / CHUNK_GAP_MS 100 / STALL_MS 10s / §44 サイズ比例 budget の構成で 10MiB 級
+  の単一画像転送は完遂**（中継 1 メッセージ 11KB < MAX_MSG_SIZE 16KB で断片化・1009 回避が成立する臨界も担保）。
+
+### 「途中で中断」の切り分け観点（サーバー不変・クライアント設定で守る境界）
+- リレーの 1 メッセージ上限 `MAX_MSG_SIZE = 16KiB`（超過は close(1009)）。p2p_file は MAX_FRAME 15000B で
+  送出前に自粛するため CHUNK_RAW を 11KiB 級へ増やさないこと（b64 化 +1/3 と JSON ヘッダ余裕）。
+- 受信 budget は §44 でサイズ比例化済み（`REQ_TIMEOUT + STALL_MS + c×(GAP+60)`）。遅い回線では実 chunk
+  到着間隔が送出 GAP+60ms を超え続けると budget 超過で中断し得る（その場合は CHUNK_GAP_MS を増やす
+  か budget 係数を環境に合わせて上げる。どちらも ir_const 側のみ）。実停止自体は STALL(10s) ウォッチドッグが検知し、
+  G 再送（outDone ホールディング）で回復する。
+- サーバーファイル（TMiniWebServerES.js / SampleServer.js）は無変更（規約継続）。
+
