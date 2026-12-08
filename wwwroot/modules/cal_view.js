@@ -292,7 +292,19 @@ export class CalView {
 		if (!this.cap) return s0.v.length;
 		return Math.min(s0.v.length, this._exp.get(s0.u) || this.cap);
 	}
+	_trailEmpty(i) {
+		// v2.49 §89: 最後の非空セクションより後ろの空月/週か（day/list・本日は対象外）
+		const s = this.sec[i];
+		if (!s || (s.v || []).length || s.today) return false;
+		if (this.md === 'day' || this.md === 'list') return false;
+		for (let j = this.sec.length - 1; j > i; j--) if ((this.sec[j].v || []).length) return false;
+		return true;
+	}
 	secPx(i) {
+		// v2.49 §89: 末尾の空月/週セクション（例: 直近に画像のない翌月窓）は高さ予約 0。
+		// 旧: ヘッダ 2 行分 52px が '+N 件' ボタン下に不当な空白として残った。
+		// ただし img-sec 契約（空部屋でも本日ヘッダ、day/list の空日も見出し）は維持する。
+		if (this._trailEmpty(i)) return 0;
 		// v2.33 §60: list（日別）セクションの可変高さ = ヘッダ + 実件数分 + 節間隔。
 		// v2.34 §61: 通常（日/週/月グリッド）も実行数基準へ — 共通高さ予約だと少ない日の下に
 		// サムネイル 1 行分の空白が残っていた。節間隔は要求どおりヘッダー行高さ（HH）に統一
@@ -302,7 +314,7 @@ export class CalView {
 			wpx = Math.max(120, (this.box && this.box.clientWidth) || 320) - 10,
 			per = Math.max(1, Math.floor(wpx / (ts + 6))),
 			rows = Math.ceil(shown / per),
-			more = this.sec[i] && this.sec[i].v.length > shown ? 24 : 0; // 「+N 件」sticky 分
+			more = this.sec[i] && this.sec[i].v.length > shown ? 34 : 0; // 「+N 件」sticky 分（v2.49 §89: 角丸化で +10）
 		return HH + rows * (ts + 8) + HH + more;
 	}
 	pgPx() {
@@ -323,6 +335,7 @@ export class CalView {
 	pgEl(i) {
 		const s = this.sec[i];
 		if (!s) return Vw.div(null);
+		if (this._trailEmpty(i)) return Vw.div(null); // v2.49 §89: 末尾の空月/週は非描画
 		const cls = 'cal-cell cal-sec' + (this.md === 'day' ? ' cal-day' : '') + (this.md === 'list' ? ' cal-list' : '');
 		const sty = {
 			overflowY: 'auto',
@@ -372,15 +385,8 @@ export class CalView {
 		for (let i = 0; i < shown; i++) this.rit(host, s.v[i]);
 		if (s.v.length > shown) {
 			// セクションは内側スクロールを持つため sticky bottom で可視域下端に常時表示
-			const btn = Vw.add(host, 'button', { class: 'cal-more', text: this.moreTxt(s.v.length - shown) }, {
-				display: 'block',
-				margin: '2px 0',
-				position: 'sticky',
-				bottom: '0',
-				background: 'inherit',
-				flexBasis: '100%',
-				textAlign: 'center',
-			});
+			// v2.49 §89: 見た目は CSS .cal-more（明るい角丸ボタン）へ移設
+			const btn = Vw.add(host, 'button', { class: 'cal-more', text: this.moreTxt(s.v.length - shown) });
 			Vw.click(btn, () => {
 				this._exp.set(k, shown + Math.max(this.cap, 4) * 4);
 				if (this.vl) this.vl.refresh(true); // v2.33 §60: 可変高さで枠の高さも再計算（窓内再作成）

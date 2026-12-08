@@ -855,6 +855,22 @@ input[type="file"]:active::file-selector-button {
 	text-align: left;
 }
 
+/* v2.49 §89: 「+N 件」は明るい角丸ボタン（旧: inline で透明・直角） */
+.cal-more {
+	display: block;
+	margin: 2px 0;
+	position: sticky;
+	bottom: 0;
+	flex-basis: 100%;
+	text-align: center;
+	background: var(--ir-btn); /* v2.49 §89: 角丸ボタン既定色（--ir-bg2 は未定義変数） */
+	color: var(--ir-fg);
+	border: 1px solid var(--ir-line);
+	border-radius: 8px;
+	padding: 3px 12px;
+	font-size: 0.85em;
+	cursor: pointer;
+}
 .ir-cpick {
 	background: var(--ir-bg2);
 	color: var(--ir-fg);

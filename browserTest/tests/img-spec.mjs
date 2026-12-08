@@ -2638,6 +2638,52 @@ await K1.close();
 	await A.evaluate(() => { const c = window.__IRAPP.activeCtx().collection; delete c.emit; }); // 計装解除（prototype へ復帰）
 }
 
+
+{ // v2.49 §89: 「+N 件」は明るい角丸ボタン、下部余白は約 2 行（空セクション予約廃止）
+	const N89 = await mk('N89');
+	await N89.goto(BASE + '/img_room.html');
+	await N89.waitForSelector('button:has-text("参加")');
+	await N89.click('button:has-text("部屋作成")');
+	await N89.fill('input[name="ir-cn"]', 'R89' + Date.now().toString(36).toUpperCase());
+	await N89.fill('input[name="ir-cuid"]', 'U89');
+	await N89.fill('input[name="ir-cpw"]', 'P89pw123');
+	await N89.click('.ir-frm button:has-text("部屋作成")');
+	await N89.waitForFunction(() => window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 45000 });
+	await N89.evaluate(async () => {
+		const c = window.__IRAPP.activeCtx();
+		for (let n = 0; n < 20; n++) {
+			const cc = document.createElement('canvas');
+			cc.width = 80; cc.height = 60;
+			const g = cc.getContext('2d');
+			g.fillStyle = `hsl(${n * 18},60%,70%)`;
+			g.fillRect(0, 0, 80, 60);
+			g.fillStyle = '#222';
+			g.font = '26px sans-serif';
+			g.fillText(String(n), 10, 40);
+			const bl = await new Promise(r => cc.toBlob(r, 'image/png'));
+			await c.collection.share(new File([bl], `x${n}.png`, { type: 'image/png' }), { name: `x${n}`, mime: 'image/png', defer: true });
+		}
+		await c.collection.saveManifest();
+		await c.sheet.rebuild(c.collection.manifestEntries());
+		c.collection.emit('changed', { added: [], removed: [] });
+	});
+	await N89.waitForFunction(() => !!document.querySelector('.cal-more'), null, { timeout: 20000 });
+	const st89 = await N89.evaluate(() => {
+		const more = document.querySelector('.cal-more');
+		const cs = getComputedStyle(more), cv = window.__IRAPP.activeCtx().cal.cal,
+			mr = more.getBoundingClientRect(), pt = cv.pt.getBoundingClientRect();
+		return {
+			bg: cs.backgroundColor, radius: parseFloat(cs.borderRadius), color: cs.color,
+			gap: Math.round(pt.bottom - mr.bottom),
+			emptyTall: cv.sec.map((s, i) => ((s.v || []).length ? 0 : cv.secPx(i))).filter(h => h > 0).length,
+		};
+	});
+	ck('calMoreStyled', st89 && st89.bg !== 'rgba(0, 0, 0, 0)' && st89.radius >= 8 && st89.color !== 'rgb(0, 0, 0)', JSON.stringify(st89));
+	ck('calMoreTail', !!st89 && st89.gap >= 8 && st89.gap <= 72, JSON.stringify(st89)); // 約 2 行（8〜72px）
+	ck('emptySecFlat', !!st89 && st89.emptyTall === 0, JSON.stringify(st89));
+	await N89.close();
+}
+
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));
 const bad = errors.length || Object.values(checks).some(v => !v);
 console.log(bad ? 'SPEC INCOMPLETE' : 'SPEC OK');

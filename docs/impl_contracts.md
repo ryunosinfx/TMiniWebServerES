@@ -308,6 +308,7 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// §89 v2.49: +N 件=CSS .cal-more(明色--ir-btn/角丸8)。末尾の空月/週のみ _trailEmpty で secPx=0・非描画（+N 下 101→50px≈2 行）。本日・day/list 空日は従来維持(img-sec 契約)。fitTail 実験は撤去
 // §88 v2.48: 複数登録は collection.beginBatch/endBatch で share の changed を末尾 1 回に合成（サムネイル更新 setItems・同期 pump を 1 回へ）。finally で必ず解く。img-spec batchChangedOnce
 // §87 v2.47: 一括DL/サムネだけ取得/タグ同期=フォント50%・pre-line 2 行化（locale \n）・高さ維持(min-height 40)+data-act フック。スマホ幅は左スペース 16→2px(media ≤767)
 // §86 v2.46: 縦長画像モーダルは fit 時の画像高さ上限を「モーダル高さ−その他行の実測値」(--fit-h, JS 計測) に変更、下端をスクロールなしで視界へ。native/zoom は従来通り。img-mobile tallModalFits
