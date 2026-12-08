@@ -2135,6 +2135,10 @@ APP_VER 2.42。
    の新リクエストでは中止。破壊的 RST にはならない: 対向データ未読のない socket の destroy
    は正常クローズ）。これにより既定 MAX_CONN=10 のまま img-spec/img-scale が安定、
    プロキシ併用時は TMWS_MAX_CONN を上げる設計で両立。
+- 運用メモ（npm）: `npm run server` / `server-min` / `server-union` / `serverSample` は既定で
+  `TMWS_MAX_CONN=256` を設定して起動する（`${TMWS_MAX_CONN:-256}` なので外部 env で上書き可）。
+  browserTest を :8080 に接続して回す場合は §80 の依存により `TMWS_MAX_CONN=10 npm run server`
+  と明示すること（実測: 256 のままだと img-spec §80 が決定的に失敗、10 で green）。
 - 運用メモ: TLS スイート（img-tls, :18443）と Caddy レプリカ（`--from :18443`）は同一ポートを
   奪い合う。検証用の常駐リバースプロキシを残したままスイートを回すと https 応答が別経路に
   化けて誤検知するため、実験プロセス（caddy/inst*.mjs/tap3.mjs 等）は必ず片付けてから実行する。

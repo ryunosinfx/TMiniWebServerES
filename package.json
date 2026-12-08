@@ -19,8 +19,8 @@
 	"main": "index.js",
 	"scripts": {
 		"test": "echo \"Error: no test specified\" && exit 1",
-		"server": "cd ./TMiniWebServerES;node ./SampleServer.js start",
-		"serverSample": "cd ./TMiniWebServerES;node ../bundleSample.cjs start",
+		"server": "cd ./TMiniWebServerES;TMWS_MAX_CONN=${TMWS_MAX_CONN:-256} node ./SampleServer.js start",
+		"serverSample": "cd ./TMiniWebServerES;TMWS_MAX_CONN=${TMWS_MAX_CONN:-256} node ../bundleSample.cjs start",
 		"wwwload": "for f in `ls ./wwwroot/*`; do kaluma put ${f} /${f};done",
 		"wwwloade": "for f in `ls ./wwwroot/*`; do echo ${f};done",
 		"wwwloadi": "kaluma put ./wwwroot/index.html /index.html",
@@ -32,9 +32,9 @@
 		"buildSample": "rollup ./TMiniWebServerES/SampleServer.js --file bundleSample.cjs -f cjs",
 		"build_flash": "rollup ./TMiniWebServerES/main.js --file bundle.js -f cjs;kaluma flash bundle.js",
 		"build-min": "node ./tools/server_min_build.mjs",
-		"server-min": "cd ./TMiniWebServerES;node ./SampleServer.min.js start",
+		"server-min": "cd ./TMiniWebServerES;TMWS_MAX_CONN=${TMWS_MAX_CONN:-256} node ./SampleServer.min.js start",
 		"build-union": "node ./tools/server_union_build.mjs",
-		"server-union": "cd ./TMiniWebServerES;node ./SampleServer.union.cjs",
+		"server-union": "cd ./TMiniWebServerES;TMWS_MAX_CONN=${TMWS_MAX_CONN:-256} node ./SampleServer.union.cjs",
 		"imgone": "node tools/imgroom_one.mjs",
 		"imgallinone": "node tools/imgroom_allinone.mjs",
 		"imgbuild": "node tools/imgroom_one.mjs && node tools/imgroom_allinone.mjs"
