@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.49
+- ステータス: ドラフト v2.50
 - 日付: 2026-12-08
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -2237,3 +2237,25 @@ APP_VER 2.42。
   radius≥8・非黒文字）、`calMoreTail`（+N 下端〜calbox 下端 8〜72px=約 2 行）、
   `emptySecFlat`（末尾空セクション予約 0）を確認。例外契約は img-sec 側で不変
   （emptyTodayOnly/daySections/scanAllSlots/monthEmptyTail ほか）。
+
+## §90（v2.50）: 本体保持画像のサムネイル定期点検（1 回 3 件ずつ生成）
+- 要求: 自身が保持している画像について、サムネイル読み込みの欠落を定期チェックで補い、
+  1 回に 3 件ずつロードする。
+- 背景: サムネイル（collage 入力 `sheet.thumbs` と再構築後の `placed`）はメモリ常駐。
+  共有時の `setThumb` を逃した/再読込で消えた画像は、本体を所持していても
+  表示時に `genFromBody`（可见時の都度生成・非伝播）か空白のままになる。
+- 実装（`room_app.js`）:
+  - `ctx.thumbScan()`: `collection.manifest` を游標（`_tscI`）で巡回（1 回最大 60 項目、
+    10 万規模でも roomItems() を毎回作らない）。ゴミ箱（`d`）と `thumbs.has` 済みはスキップ、
+    `bodyOf(h)` が null（未所持=サーバー保持/offload 分）もスキップ = **本体所持分のみ**。
+    `ImgProc.thumb(body, THUMB_BASE_PX)` で 3 件まで生成し `sheet.setThumb`、
+    生成があれば `sheet.rebuild(manifestEntries())`（placed/slice 再生成+送出=相手にも配布、
+    §9.2 の末尾処理と同形）→ `ctx.setItems()` で添付索引更新。ただし rebuild/setItems は
+    O(manifest) なので **manifest ≤5000 時のみ**実行（10 万規模で 15 秒ごとに走らせない）。
+    大規模では生成した thumb をメモリに積むだけ積み、次の共有/部屋操作時の rebuild
+    （§19 末尾処理）でまとめて束ねられる。
+  - `RoomApp.THUMB_SCAN_MS=15000`、`RoomApp.THUMB_BATCH=3`。ctx 生成時に setInterval、
+    部屋 dispose で clearInterval（リーク防止）。
+- テスト（img-spec 末尾）: 7 枚共有後に `sheet.thumbs.clear()` で生成漏れを再現し、
+  `thumbScan()` を 3 回呼んで **3+3+1 件**・`thumbs.size=7` を確認（`thumbScanBatch3`）、
+  定期タイマ起動確認（`thumbScanTimer`）。

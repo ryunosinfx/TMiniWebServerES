@@ -2684,6 +2684,48 @@ await K1.close();
 	await N89.close();
 }
 
+{ // v2.50 §90: 自身が保持する画像のサムネイル定期点検（1 回 3 件ずつ生成）
+	const Q90 = await mk('Q90');
+	await Q90.goto(BASE + '/img_room.html');
+	await Q90.waitForSelector('button:has-text("参加")');
+	await Q90.click('button:has-text("部屋作成")');
+	await Q90.fill('input[name="ir-cn"]', 'R90' + Date.now().toString(36).toUpperCase());
+	await Q90.fill('input[name="ir-cuid"]', 'U90');
+	await Q90.fill('input[name="ir-cpw"]', 'P90pw123');
+	await Q90.click('.ir-frm button:has-text("部屋作成")');
+	await Q90.waitForFunction(() => window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 45000 });
+	await Q90.evaluate(async () => {
+		const c = window.__IRAPP.activeCtx();
+		for (let n = 0; n < 7; n++) {
+			const cc = document.createElement('canvas');
+			cc.width = 90; cc.height = 70;
+			const g = cc.getContext('2d');
+			g.fillStyle = `hsl(${n * 47},65%,60%)`;
+			g.fillRect(0, 0, 90, 70);
+			g.fillStyle = '#111';
+			g.font = '26px sans-serif';
+			g.fillText(String(n), 12, 46);
+			const bl = await new Promise(r => cc.toBlob(r, 'image/png'));
+			await c.collection.share(new File([bl], `t90-${n}.png`, { type: 'image/png' }), { name: `t90-${n}`, mime: 'image/png', defer: true });
+		}
+		await c.collection.saveManifest();
+		await c.sheet.rebuild(c.collection.manifestEntries());
+		c.collection.emit('changed', { added: [], removed: [] });
+	});
+	await Q90.waitForFunction(() => window.__IRAPP.activeCtx().collection.roomItems().length >= 7, null, { timeout: 45000 });
+	const t90 = await Q90.evaluate(async () => {
+		const c = window.__IRAPP.activeCtx();
+		c.sheet.thumbs.clear(); // メモリ上のサムネイルを消して「生成漏れ」を再現
+		const a = await c.thumbScan(),
+			b2 = await c.thumbScan(),
+			d = await c.thumbScan();
+		return { a, b: b2, d, size: c.sheet.thumbs.size, timer: c._tscT > 0, scan: typeof c.thumbScan };
+	});
+	ck('thumbScanBatch3', t90.scan === 'function' && t90.a === 3 && t90.b === 3 && t90.d === 1 && t90.size === 7, JSON.stringify(t90));
+	ck('thumbScanTimer', t90.timer, JSON.stringify(t90));
+	await Q90.close();
+}
+
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));
 const bad = errors.length || Object.values(checks).some(v => !v);
 console.log(bad ? 'SPEC INCOMPLETE' : 'SPEC OK');

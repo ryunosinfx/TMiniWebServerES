@@ -31,6 +31,8 @@ const DAY = 86400000,
 	t = (k, p) => I18N.t(k, p);
 
 export class RoomApp {
+	static THUMB_SCAN_MS = 15000; // v2.50 §90: 本体保持画像のサムネイル欠落点検の間隔
+	static THUMB_BATCH = 3; // 同、1 回あたりの生成上限（負荷分散）
 	constructor() {
 		this.rooms = new Map(); // rid -> ctx（各部屋セッション一式）
 		this.tagIdx = new TagIndex(); // v2.25 §52: タグ↔ハッシュ索引（IndexedDB。参加/タグ変化で更新、消失時再構築）
@@ -1479,6 +1481,49 @@ export class RoomApp {
 			if (ctx._tgSkip) ctx._tgSkip = false;
 			else this._tagSync(ctx); // v2.25 §52: タグテーブル更新（デバウンス。フィルタ適用由来はスキップ）
 		};
+		// v2.50 §90: 自らが本体を保持する画像のサムネイル（collage 入力）を定期点検し、
+		// 欠けているものを 1 回 3 件ずつ生成・積む。thumb はメモリ常駐（sheet.thumbs）で、
+		// 再読込や生成漏れ後は本体所持でも空白/都度生成のままになりうるため。
+		// 未所持（サーバー/offload 分）は対象外。1 回の巡回は最大 60 項目（游標で分散）。
+		ctx._tscI = 0;
+		ctx.thumbScan = async () => {
+			if (ctx.dead || (ctx.cal && ctx.cal.dead) || !ctx.sheet || !ctx.collection) return 0;
+			const its = ctx.collection.manifest || []; // 10 万規模で roomItems() 確保は重いため manifest 直巡回（d=ゴミ箱フラグ込み）
+			const n = its.length;
+			if (!n) return 0;
+			const BATCH = RoomApp.THUMB_BATCH,
+				WALK = 60;
+			let made = 0,
+				walk = 0;
+			while (walk < WALK && made < BATCH) {
+				const it = its[ctx._tscI % n];
+				ctx._tscI = (ctx._tscI + 1) % n;
+				walk++;
+				if (!it || it.d || ctx.sheet.thumbs.has(it.h)) continue;
+				const body = await this.bodyOf(it.h); // 未取得（サーバー保持/offload）は null → スキップ
+				if (!body) continue;
+				try {
+					const tb = await ImgProc.thumb(body, this.cfg.THUMB_BASE_PX || 128);
+					if (tb) {
+						ctx.sheet.setThumb(it.h, tb);
+						made++;
+					}
+				} catch (e) {
+					ef(e, 'room_app.thumbScan');
+				}
+			}
+			if (made && n <= 5000) {
+				// rebuild/setItems は manifest 全体 O(n)。10 万規模で 15 秒ごとに走らせると
+				// 重負のため上限付き。大規模では再生成した thumb はメモリに積まれ、
+				// 次の共有/部屋操作時の rebuild（§19 末尾処理）でまとめて束ねられる。
+				await ctx.sheet.rebuild(ctx.collection.manifestEntries()); // placed/slice 再生成+送出（§9.2 の末尾処理と同形）
+				ctx.setItems(); // 添付索引（attachThumb）の更新
+			}
+			return made;
+		};
+		ctx._tscT = setInterval(() => {
+			ctx.thumbScan().catch(e => ef(e, 'room_app.thumbScanT'));
+		}, RoomApp.THUMB_SCAN_MS);
 		ctx._ingests = []; // M からの meta 取り込み（§9.4: 未所持でも meta は全員で共有→表示・sync 対象）
 		ctx._ingestMeta = async e => {
 			try {
@@ -1943,6 +1988,7 @@ export class RoomApp {
 			if (ctx.transfer) ctx.transfer.destroy(); // v1.3.1 C2: 転送状態・タイマ・待機の解放
 			if (ctx._mTmr) clearTimeout(ctx._mTmr); // L5: M バースト遅延
 			if (ctx._srT) clearTimeout(ctx._srT); // v2.43 §80
+			if (ctx._tscT) clearInterval(ctx._tscT); // v2.50 §90: サムネイル定期点検の停止
 			if (ctx.peerMap) ctx.peerMap.clear(); // M2
 			ctx.sync.dispose();
 			if (ctx.offload) ctx.offload.dispose();
