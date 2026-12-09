@@ -164,7 +164,21 @@ export class OPFS {
 		return p;
 	};
 	// 追記（jsonl 差分ログ用）。既存末尾へ seek/write で足す。既存無ければ新規作成。
-	static ap = async (p, ab) => {
+	// v2.51 §91: 同一パスへの並行 ap は seek(f.size) の旧サイズ読みから互いに上書きし、
+	// 行が消失する（M 再周知で 4 件の metaPut が同時発火 → 1〜2 件しか残らない不具合の根源）。
+	// パス単位の promise チェーンで直列化する。失敗してもチェーンは継続（呼び出し元には各々 reject）。
+	static _apQ = new Map(); // path -> 連鎖末尾（吸収済み）
+	static ap(p, ab) {
+		const prev = OPFS._apQ.get(p) || Promise.resolve(),
+			res = prev.then(() => OPFS._ap(p, ab)),
+			tail = res.then(() => 0, () => 0);
+		OPFS._apQ.set(p, tail);
+		tail.then(() => {
+			if (OPFS._apQ.get(p) === tail) OPFS._apQ.delete(p); // 末尾なら掃除
+		});
+		return res;
+	}
+	static _ap = async (p, ab) => {
 		await OPFS.rd;
 		const d = await OPFS.mkFile(p);
 		if (d.createSyncAccessHandle) {

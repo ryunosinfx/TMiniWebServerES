@@ -2726,6 +2726,65 @@ await K1.close();
 	await Q90.close();
 }
 
+{ // v2.51 §91: 後参加者への M 再周知で meta 全件が永続化する（OPFS.ap 直列化の回帰）
+	const A91 = await mk('A91'), B91 = await mk('B91');
+	const RN91 = 'R91' + Date.now().toString(36).toUpperCase();
+	await A91.goto(BASE + '/img_room.html');
+	await A91.waitForSelector('button:has-text("参加")');
+	await A91.click('button:has-text("部屋作成")');
+	await A91.fill('input[name="ir-cn"]', RN91);
+	await A91.fill('input[name="ir-cuid"]', 'A91');
+	await A91.fill('input[name="ir-cpw"]', 'P91pw123');
+	await A91.click('.ir-frm button:has-text("部屋作成")');
+	await A91.waitForFunction(() => window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 45000 });
+	const files91 = [];
+	for (let n = 0; n < 4; n++) {
+		const buf = await A91.evaluate(async i => {
+			const cc = document.createElement('canvas');
+			cc.width = 240; cc.height = 180;
+			const g = cc.getContext('2d');
+			g.fillStyle = `hsl(${i * 80},65%,60%)`;
+			g.fillRect(0, 0, 240, 180);
+			g.fillStyle = '#111';
+			g.font = '64px sans-serif';
+			g.fillText(String(i), 30, 120);
+			return cc.toDataURL('image/png').split(',')[1];
+		}, n);
+		files91.push({ name: `m91-${n}.png`, mimeType: 'image/png', buffer: Buffer.from(buf, 'base64') });
+	}
+	await A91.setInputFiles('input[type=file]', files91);
+	await A91.waitForFunction(() => window.__IRAPP.activeCtx().collection.roomItems().length >= 4, null, { timeout: 45000 });
+	await A91.waitForTimeout(2000); // 送信側の M ブロードキャストが完了してから参加する（後参加）
+	await B91.goto(BASE + '/img_room.html');
+	await B91.waitForSelector('button:has-text("参加")');
+	await B91.click('button:has-text("参加")');
+	await B91.fill('input[name="ir-nm"]', RN91);
+	await B91.fill('input[name="ir-uid"]', 'B91');
+	await B91.fill('input[name="ir-pw"]', 'P91pw123');
+	await B91.click('.ir-frm button:has-text("ログイン")');
+	await B91.waitForFunction(() => window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 45000 });
+	// IR.J → 既存参加者の broadcastMNow（1〜4s 遅延）→ 4 entries 同時 ingest。
+	// OPFS.ap が直列でないと metaPut が 1〜2 件しか残らない（§91 の不具合そのもの）。
+	let ok91 = true;
+	try {
+		await B91.waitForFunction(() => window.__IRAPP.activeCtx().collection.roomItems().length >= 4, null, { timeout: 30000 });
+	} catch (e) { ok91 = false; }
+	const st91 = await B91.evaluate(() => {
+		const c = window.__IRAPP.activeCtx();
+		return { metas: c.collection.metas.size, ri: c.collection.roomItems().length, holds: [...c.collection.peerHolds.values()].reduce((a, s) => a + s.size, 0) };
+	});
+	ck('metaLateJoinAll', ok91 && st91.ri >= 4 && st91.metas >= 4 && st91.holds >= 4, JSON.stringify(st91));
+	// サムネイル実表示も 4 枚そろう（peerMap→collage slice 取得）
+	let dom91 = 0;
+	try {
+		await B91.waitForFunction(() => document.querySelectorAll('.ir-thumb img').length >= 4, null, { timeout: 30000 });
+		dom91 = await B91.evaluate(() => document.querySelectorAll('.ir-thumb img').length);
+	} catch (e) { dom91 = await B91.evaluate(() => document.querySelectorAll('.ir-thumb img').length); }
+	ck('thumbLateJoin4', dom91 >= 4, 'dom=' + dom91);
+	await A91.close();
+	await B91.close();
+}
+
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));
 const bad = errors.length || Object.values(checks).some(v => !v);
 console.log(bad ? 'SPEC INCOMPLETE' : 'SPEC OK');
