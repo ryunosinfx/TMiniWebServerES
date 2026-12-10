@@ -3070,8 +3070,9 @@ await K1.close();
 	const cg0 = (await st96(A96)).cg;
 	await A96.click('button:has-text("ログアウト")');
 	// 退出後のホームカードは「ログイン」または（rl クリアで）「参加」描画（エンジン差、D9 と同じ受け）
-	await A96.waitForSelector('.ir-crd', { timeout: 50000 }); // ホームの部屋カード（§5.1）
-	await A96.locator('.ir-row .ir-btn:has-text("参加")').first().click(); // ホーム下部の「参加」（カードのログイン/参加分岐に依存しない）
+	await A96.goto(BASE + '/img_room.html'); // ログアウト直後のホーム再描画（OPFS 読込）に依存せずlanding から参加する
+	await A96.waitForSelector('button:has-text("参加")', { timeout: 50000 });
+	await A96.locator('.ir-row .ir-btn:has-text("参加")').first().click(); // ホーム下部の「参加」（部屋カードのログイン/参加分岐に依存しない）
 	await A96.waitForSelector('.ir-frm input[name="ir-pw"]', { timeout: 20000 });
 	await A96.fill('input[name="ir-nm"]', N96);
 	await A96.fill('input[name="ir-uid"]', 'U96B'); // 別ログイン名（room.json の cr は U96A のまま）

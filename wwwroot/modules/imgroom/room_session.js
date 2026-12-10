@@ -50,6 +50,7 @@ export class RoomSession {
 		this._monthT = N;
 		this._monthNext = 0; // v2.39 §68: 次の月境界までの実ms（テスト/デバッグ可視）
 		this._wT = N; // REQ_TIMEOUT 採決タイマ（1 回だけ W 再送、§6.2）
+		this._rcT = N; // v2.55 §96: 空部屋の再作成判定タイマ（W 配信後の短観測）
 		this._bc = N;
 		this.ws = N;
 		this._origCache = new Map(); // origin 文字列 -> {ho,hor}（採決のオリジン検証キャッシュ）
@@ -401,21 +402,8 @@ export class RoomSession {
 		this._mode = m;
 		// 作成者の初回参加は採決不要（§5.3 作成処理で設定確立、§6.2 注記）: room.json の cr==自 uid かつ既存メンバー 0
 		// （保管 pw をまだ読んでいない作成直後でも確立できるよう _pw 未読は許容。cr==uid が作成者特権の根拠、§6.2）
-		// v2.55 §96: メンバー 0 名では採決 O を返せる者がいないため、room.json の cr が旧ログイン名だと
-		// （最終参加者が別 uid で再参加・退出繰り返しで）特権も採決も成立せず正しい pw でも永久に入れない。
-		// そこで「メンバー 0 名 かつ この端末の保管 seed が提示 pw から再計算した seed と一致」なら
-		// 部屋を再作成（cr=自 uid / cg=現在）して認証成立させる。rid は部屋名のハッシュで pw を含まない
-		// （§8.4）ので、seed 一致なしに空部屋での参加成立を許すと部屋名を知るだけで cr を奪える→必ず要求する
-		const alone = !this._st.participants.filter(x => x.uid !== this.uid).length,
-			ownCr = this.room.cr === this.uid,
-			proven = !!this._pw && s === this._pw; // この端末が以前の参加で確立した seed と一致＝pw 所持の証明
-		if (alone && (ownCr ? !this._pw || s === this._pw : !!password && proven && !this._cDiff)) {
+		if (!this._st.participants.filter(x => x.uid !== this.uid).length && this.room.cr === this.uid && (!this._pw || s === this._pw)) {
 			this._pwSalt = sl;
-			if (!ownCr) {
-				this._reCreate = T;
-				this.room.cr = this.uid;
-				this.room.cg = Date.now();
-			}
 			await this._startWs(); // 作成者も ws 参加が必須（C/J/M の broadcast 経路。§8.3/§6.2）
 			if (!this._st.online) return this._fail('msg.offline');
 			return this._authOk(s, sl, m);
@@ -428,10 +416,43 @@ export class RoomSession {
 			an = AuthChallenge.newAnonce(),
 			at = await AuthChallenge.at({ ho, seed: s, hor, uid: this.uid, salt: sl, anonce: an }, this._rounds());
 		return new Promise(res => {
-			this._login = { anonce: an, need: new Set(need), got: new Set(), seed: s, salt: sl, mode: m, res };
+			this._login = { anonce: an, need: new Set(need), got: new Set(), seed: s, salt: sl, mode: m, res, pwGiven: !!password };
 			this._sendW({ mode: m, salt: sl, anonce: an, ho, hor, at });
 			this._armVoteTimer();
+			this._armRecreate(); // v2.55 §96: 空部屋（採決 O を返せる者がいない）での参加を成立させる（§96 の安全条件つき）
 		});
+	}
+	// v2.55 §96: 最終参加者が退出した部屋へ別のログイン名で再参加すると、room.json の cr が旧名のままなので
+	// 作成者特権（§5.3/§6.2）も採決（§6.2）も成立せず、正しい pw でも永久に参加できない（メンバー 0 名では
+	// O を返す者がいない）。W を実際に配信したうえで REQ_TIMEOUT/2 の間 応答が無く roster も空なら
+	// 「在室者ゼロ」とみなし、pw 所持の証明（room.json の seed == 提示 pw からの再計算）を根拠に部屋を
+	// 再作成して認証する（cr=自 uid / cg=現在 → roomUpdate で C 再周知、以後の参加者はこの設定で採決できる）。
+	// rid は部屋名由来のハッシュで pw を含まない（§8.4）ため、証明なき再作成は部屋名だけで cr を奪える→行わない。
+	// 在室者がいれば J 再告知か O がこの間に届くので、通常経路（§6.2 の採決）で決着させる。
+	_armRecreate() {
+		const to = Math.max(2000, Math.floor(((this.settings && this.settings.cfg && this.settings.cfg.REQ_TIMEOUT) || 8000) / 2));
+		this._rcT = setTimeout(() => {
+			this._rcT = N;
+			this._tryRecreate();
+		}, to);
+	}
+	_tryRecreate() {
+		const lg = this._login;
+		if (!lg || lg.recreating || lg.got.size || !lg.pwGiven || this._cDiff || this.room.conflict) return F;
+		if (!this._pw || lg.seed !== this._pw) return F; // 証明不可（別 pw・別月の seed・未参加プロフィール）
+		if (this.room.cr === this.uid) return F; // 作成者特権で足りるケースは login 前半で処理済み
+		if (this._st.participants.some(x => x.uid !== this.uid)) return F; // 在室者あり＝採決で決着させる
+		lg.recreating = T;
+		this._reCreate = T;
+		this.room.cr = this.uid;
+		this.room.cg = Date.now();
+		this._login = N;
+		if (this._wT) {
+			clearTimeout(this._wT);
+			this._wT = N;
+		}
+		this._authOk(lg.seed, lg.salt, lg.mode).then(r => lg.res(r), () => lg.res(F));
+		return T;
 	}
 	_sendW({ mode, salt, anonce, ho, hor, at }) {
 		this._wsSend(Protocol.mk('W', { uid: this.uid, mode, salt, anonce, ho, hor, at })); // 認証前に送出可は W（§8.2）
@@ -480,6 +501,10 @@ export class RoomSession {
 		if (this._wT) {
 			clearTimeout(this._wT);
 			this._wT = N;
+		}
+		if (this._rcT) {
+			clearTimeout(this._rcT); // v2.55 §96: 採決が決着（または不 OK）したら再作成判定も取り消す
+			this._rcT = N;
 		}
 		const lg = this._login;
 		this._login = N;
@@ -667,6 +692,10 @@ export class RoomSession {
 		if (this._wT) {
 			clearTimeout(this._wT);
 			this._wT = N;
+		}
+		if (this._rcT) {
+			clearTimeout(this._rcT); // v2.55 §96: 退室/切断で再作成判定も取り消す
+			this._rcT = N;
 		}
 		if (this._monthT) {
 			clearTimeout(this._monthT);
