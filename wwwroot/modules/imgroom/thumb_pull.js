@@ -32,15 +32,36 @@ export class ThumbPull {
 		if (this._busy) return; // 連打防止（進行中に再実行しない）
 		const uid = se.uid;
 		const want = [];
+		let lifted = 0; // v2.53 §94: 保持者不参加→OPFS 本体で即生成解除した件数（6s タイムアウト待ち廃止）
 		for (const it of c.roomItems()) { // 部屋の全件（自房 manifest 外＝本体未所持）
 			const h = it.h10;
 			if (!h || it.trashed || it.inManifest || sh.thumbs.get(h)) continue; // 本体持つものはシート再合成で足りる
 			let holder = null;
-			for (const [pu, set] of c.peerHolds) if (pu !== uid && set && set.has(h)) { holder = pu; break; }
+			for (const [pu, set] of c.peerHolds) { // オンライン保持者を優先（§94）
+				if (pu === uid || !set || !set.has(h)) continue;
+				if (c.online.has(pu)) { holder = pu; break; }
+				if (!holder) holder = pu;
+			}
+			if (holder && !c.online.has(holder)) { // 保持者が全員不参加→応答不能な要求は送らない
+				const ab = await c.store.get(h).catch(() => null); // bodies/<h10> ハッシュ一発直取得
+				if (ab) { // OPFS に本体があれば解除: ローカルでサム生成（将来 adopt 時のシート合成にも有効）
+					try {
+						const tb = await ImgProc.thumb(ImgProc.ab2blob(ab, this.cfg.SHEET_FMT), this.cfg.THUMB_BASE_PX || 128);
+						if (tb) {
+							sh.setThumb(h, tb);
+							lifted++;
+						}
+					} catch (e) {
+						this.err(e, 'thumb_pull.lift');
+					}
+				}
+				continue;
+			}
 			if (holder) want.push({ h, holder }); // 保持者=本体を持つ人（サム未生成でもその場で生成できる）
 		}
 		if (!want.length) {
-			this.toast(I18N.t('msg.thumbs.none'));
+			if (lifted) this.setItems();
+			this.toast(I18N.t(lifted ? 'msg.thumbs.done' : 'msg.thumbs.none', { n: lifted }));
 			return;
 		}
 		this._pend = new Map();
@@ -67,8 +88,8 @@ export class ThumbPull {
 			}
 		}
 		this._busy = false;
-		if (got) try { this.setItems(); } catch (e) { this.err(e, 'thumb_pull.setItems'); }
-		this.toast(I18N.t(got ? 'msg.thumbs.done' : 'msg.thumbs.fail', { n: got }));
+		if (got || lifted) try { this.setItems(); } catch (e) { this.err(e, 'thumb_pull.setItems'); }
+		this.toast(I18N.t(got || lifted ? 'msg.thumbs.done' : 'msg.thumbs.fail', { n: got + lifted }));
 	}
 	// ---- 応答側（IR.P: 依頼受信→その場で生成→断片送出 / 断片受信→再接続して setThumb）----
 	async onRequest(p, from) {

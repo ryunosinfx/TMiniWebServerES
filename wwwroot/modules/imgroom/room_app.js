@@ -1470,7 +1470,11 @@ export class RoomApp {
 		ctx.attachThumb = it => {
 			if (!it || it.thumb) return it;
 			const own = ctx.sheet && ctx.sheet.placed && ctx.sheet.placed.get(it.h10);
-			const src = own || ctx.peerMap.get(it.h10);
+			let src = own || ctx.peerMap.get(it.h10);
+			// v2.53 §94: 対方のサムネイル保持者が不参加なら添付しない=遠隔スライス待ちを解除し、
+			// 表示時にローカル生成（bodyOf → OPFS bodies/<h10> をハッシュ一発直取得）で落とす。
+			// 本体も無ければ従来どおり空白（参加者が戻れば participants→setItems で復元）。
+			if (src && !own && !ctx.collection.online.has(src.uid)) src = null;
 			if (src && src.idx != null) it.thumb = { uid: src.uid, idx: src.idx, cell: src.p != null ? src.p : src.cell };
 			return it;
 		};
@@ -1639,6 +1643,7 @@ export class RoomApp {
 		});
 		ctx.session.on('participants', list => {
 			ctx.collection.setOnline((list || []).map(x => x.uid));
+			ctx.setItems(); // v2.53 §94: 参加/退出で添付索引を再計算（不参加解除↔遠隔復帰）
 			if (ctx.offload) ctx.offload.scanSoon(1500); // v2.43 §80: サーバー参加/離脱で再評価
 			if (ctx.paintParts) ctx.paintParts(list);
 			if (ctx.cal) ctx.cal.refresh(); // 保持者不在グレースケール

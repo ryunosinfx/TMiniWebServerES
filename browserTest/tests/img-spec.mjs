@@ -2825,6 +2825,70 @@ await K1.close();
 	await S92.close();
 }
 
+{ // v2.53 §94: 保持者不参加→サムネの遠隔待ちを解除し OPFS 本体で解決（ハッシュ一発取得）
+	const T94 = await mk('T94');
+	await T94.goto(BASE + '/img_room.html');
+	await T94.waitForSelector('button:has-text("参加")');
+	await T94.click('button:has-text("部屋作成")');
+	await T94.fill('input[name="ir-cn"]', 'R94' + Date.now().toString(36).toUpperCase());
+	await T94.fill('input[name="ir-cuid"]', 'U94');
+	await T94.fill('input[name="ir-cpw"]', 'P94pw123');
+	await T94.click('.ir-frm button:has-text("部屋作成")');
+	await T94.waitForFunction(() => window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 45000 });
+	const a94 = await T94.evaluate(async () => {
+		const c = window.__IRAPP.activeCtx();
+		const cc = document.createElement('canvas');
+		cc.width = 140; cc.height = 100;
+		const g = cc.getContext('2d');
+		g.fillStyle = '#48f';
+		g.fillRect(0, 0, 140, 100);
+		g.fillStyle = '#fff';
+		g.font = '34px sans-serif';
+		g.fillText('94', 20, 60);
+		const blob = await new Promise(r => cc.toBlob(r, 'image/png'));
+		const h = await window.__IRAPP.store.put(await blob.arrayBuffer()); // 本体は自タブ OPFS に在る
+		c.collection.metas.set(h, { h, n: 'VG94', r: [c.collection.nameB64U], u: 'GHOST', ts: Date.now(), t: 'image/png', l: blob.size, s: 1, d: null });
+		c.peerMap.set(h, { uid: 'GHOST', idx: 0, cell: 0 }); // 幽霊保持者のシート索引
+		window.__h94 = h;
+		c.setItems();
+		const it = c.cal.items.find(x => x.h10 === h);
+		const off = { thumb: it ? it.thumb : 'noitem' };
+		c.collection.setOnline(['GHOST']); // 仮想的に「参加」させる
+		c.setItems();
+		const it2 = c.cal.items.find(x => x.h10 === h);
+		return { off, on: it2 ? it2.thumb : 'noitem' };
+	});
+	ck('attachLiftOffline', a94.off.thumb === undefined && !!a94.on && a94.on.uid === 'GHOST', JSON.stringify(a94));
+	// 表示系: 不参加のまま setItems → mount が genFromBody で OPFS 本体から生成（irb: キー）
+	await T94.evaluate(() => {
+		const c = window.__IRAPP.activeCtx();
+		c.collection.setOnline([]); // GHOST 再び不参加（自分は自動で含む）
+		c.setItems();
+	});
+	await T94.waitForTimeout(4000);
+	const d94 = await T94.evaluate(() => {
+		const c = window.__IRAPP.activeCtx();
+		const im = document.querySelector('.ir-thumb img');
+		return { irb: c.cal.wanted.has('irb:' + window.__h94), img: !!(im && im.src && im.src === c.cal.sc.get('irb:' + window.__h94)) };
+	});
+	ck('genFromBodyOpfs', d94.irb && d94.img, JSON.stringify(d94));
+	// pull(): 保持者不参加 + 本体 OPFS あり → 6s 待ちなしで即時生成解除
+	await T94.evaluate(() => {
+		const c = window.__IRAPP.activeCtx();
+		c.collection.peerHolds.set('GHOST', new Set([window.__h94]));
+		c.collection.setOnline([]);
+		c.sheet.thumbs.delete(window.__h94);
+	});
+	const p94 = await T94.evaluate(async () => {
+		const c = window.__IRAPP.activeCtx();
+		const t0 = performance.now();
+		await c.thumbPull.pull();
+		return { ms: Math.round(performance.now() - t0), th: c.sheet.thumbs.has(window.__h94) };
+	});
+	ck('pullLiftOffline', p94.ms < 4000 && p94.th, JSON.stringify(p94));
+	await T94.close();
+}
+
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));
 const bad = errors.length || Object.values(checks).some(v => !v);
 console.log(bad ? 'SPEC INCOMPLETE' : 'SPEC OK');

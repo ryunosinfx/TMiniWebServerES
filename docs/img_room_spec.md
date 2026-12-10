@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.52
+- ステータス: ドラフト v2.53
 - 日付: 2026-12-08
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -2318,3 +2318,28 @@ APP_VER 2.42。
 - 対応（`landing.html`）: H2 節の 1 行コマンドの直後に **Caddyfile 生成〜`caddy run --config
   ImgrmCaddyfile --adapter caddyfile`** のブロックを追加（全 v2 共通・systemd での常用向きと
   一文添え）。unknown flag note の参照先を「下の Caddyfile 法」に更新。
+
+## §94（v2.53）: 保持者不参加のサムネイル待ちを解除し OPFS から解決
+- 要求: サムネイルで参加者全員が不参加の場合、いったん OPFS を見て本体があれば解除する。
+  またその存在確認がハッシュ値で一発取得になっているか検証する。
+- 検証（一発取得）: 本体の存在/読出は `HashStore.get/has → bp(h) = bodies/<h10>` の
+  **ハッシュ直接パス**（OPFS の getDirectoryHandle 連鎖のみ・ディレクトリ列挙なし）で
+  O(1) 取得。**現状で要件充足、改善不要**（meta は per-day jsonl 追記だが、本体確認は
+  この直接パスであり全文スキャンではない）。
+- 実装:
+  1. **添付解除（`room_app.attachThumb`）**: 対方シート索引（`peerMap`）の保持者 uid が
+     `collection.online`（参加者集合。自己不常に含む）に不在なら **添付しない**。
+     表示側の `buildThumb` は「thumb 索引なし」経路＝`genFromBody` に落ち、
+     **自タブ OPFS の本体（ハッシュ一発取得）からその場で生成**して表示する。
+     本体も無ければ従来どおり空白。参加者が復帰すれば `participants`→`setItems` で
+     遠隔スライス経路に戻る（既に setItems 済み・cal.setItems 側の dead ガード確認）。
+  2. **要求解除（`thumb_pull.pull`）**: 保持者選択をオンライン優先に変更。全員不参加の
+     項目は **応答不能な P 要求（6 秒タイムアウト）を送らず**、`store.get(h)`（同上の
+     一発取得）で本体があればその場でサム生成（`setThumb`。将来 adopt 時のシート合成にも
+     有効）。生成分は done トーストに計上。
+  3. §90 の定期点検（thumbScan）は manifest 内＝自投稿のシート配給側なので対象変更なし。
+     「所持しているのにサムネ待ち」の解消は 1/2 の解除経路が担う。
+- テスト（img-spec 末尾）: `attachLiftOffline`（幽霊保持者のシート索引→不参加時は
+  `it.thumb` 未添付、`setOnline` で復帰すると添付される）、`genFromBodyOpfs`（不参加の
+  まま `genFromBody` が OPFS 本体から生成し、`cal.sc.get('irb:<h>')` と img.src が一致）、
+  `pullLiftOffline`（peerHolds のみ幽霊保持→`pull()` は 4 秒以内で戻り thumbs に生成）。
