@@ -1681,8 +1681,9 @@ export class RoomApp {
 			this.usageDirty(); // §9.11 画像変更イベント
 			if (ctx.cal) ctx.setItems();
 		});
-		ctx.sheet.on('sheets', () => {
+		ctx.sheet.on('sheets', (uid, idx) => {
 			this.usageDirty();
+			if (ctx.cal) ctx.cal.dropSlices(uid, idx); // v2.54 §95: soft 反映ではスライスの再交換分を明示的に無効化（旧 data:URL の取り下げ）
 			ctx.setItems(); // 相手シート到着でサムネイル再生成（§9.2）
 		});
 		this.rooms.set(rid, ctx);

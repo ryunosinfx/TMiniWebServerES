@@ -149,7 +149,7 @@ new VirtList({ container, page(px), winPages=3, count()->n, render(i)->HTMLEleme
 ### cal_view.js — `export class CalView`
 ```
 new CalView({ parent, mode='month', items=[{ts,...}], renderItem(item)->HTMLElement, onPage? })
-  .setMode('day'|'week'|'month') .setItems(items) .refresh() .destroy()
+  .setMode('day'|'week'|'month') .setItems(items, soft=false) .refresh() .destroy()
 ```
 - 現在基準降順・日別バケット・セル内は呼び出し側が renderItem（VirtList 併用は呼び出し側、仕様 §5.5）。
 
@@ -244,7 +244,7 @@ new Collection({ rid, uid, store(HashStore), session(RoomSession) })
 仕様 §5.5: CalView + VirtList 窓 + スライス表示 + 取得インジケーター + グレースケール + クリック→本体取得。
 ```
 new RoomCalendar({ parent, cfg, cal(CalView), slices(SliceCache), collection, transfer, session, keep, afterBody }) // keep/afterBody v2.13 §40: 本体取得のローカル優先+取得後永続化フック
-  .setItems(items)  // collection.roomItems()
+  .setItems(items)  // collection.roomItems()（v2.54 §95: 構造不変なら el・スクロール保持の soft 反映）
   .fetchBody(h10)   // 優先度付き（ユーザー操作）→ transfer.fetch → viewer 表示
   .refresh()
 ```
@@ -308,6 +308,7 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// §95 v2.54: setItems の soft 反映(表示DOM・スクロール保持)。CalView.setItems(items,soft) が構造同一(モード+セクション单元列+单元内h10列の同順同数)なら it/bk/sec[].v の項目オブジェクトだけ差し替え true、单元増減/並び变化/窓未生成なら従来 reb で false。日バケット算出は bkt() と共用の _buckets(arr) に抽出。RoomCalendar は soft 適用時 _softSync() で mounts の _irc.it を差替え、添付源が変わったコマだけ releaseThumb(<img>/objectURL のみ開放・el 保持)→winPass が再実体化、grey/badge/prog は再評価、el と項目が対応しない場合は従来再構築へ退避。添付源キーは _srcKey(it) に単一化(irc:<uid>.<idx>.<cell> / irb:<h10>、buildThumb と共通)。list 様式は行→内側 .ir-thumb。シート再交換では dropSlices(uid,idx)(irc:<uid>.<idx>. 接頭辞の cache 回収+表示コマ窓外化)を sheets イベントで setItems 前に呼ぶ(soft 化で暗黙 release が消えた対策)。img-spec 検査6件(softMade95/softKeepScroll95/softNoThumbChurn95/softSwapInner95/softSliceReplace95/hardRebuild95、CH/FF 実測)。既定レイアウトはページ全体スクロール(§19)で箱は不動のため検査は list 様式+window.scrollY
 // §94 v2.53: 保持者不参加→サムネ添付解除(attachThumb: peerMap 保持者が collection.online に無ければ未添付→genFromBody が OPFS bodies/<h10> 一発取得で生成)+pull() は offline holder へ P 要求せず即生成(6s タイムアウト廃止)。participants→setItems で復帰
 // §93 v2.52(docs): landing.html H2 に Caddyfile 法(ImgrmCaddyfile 生成+caddy run --config)追記。Setup.md/setup.html A3 は既出で変更不要
 // §92 v2.52: 結合低減。private 到達排除(session.state/claimPk/sync.pumping/cal.onModeRequest 複数購読)、Hibernate は capability 注入、thumb_pull.js(§66 要求/応答+台帳)と tag_sync.js(TG ビルダー+merge 純関数)を新設、room_app はブリッジのみ(3141→3057 行)

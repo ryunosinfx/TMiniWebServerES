@@ -2889,6 +2889,116 @@ await K1.close();
 	await T94.close();
 }
 
+{ // v2.54 §95: サムネイル確認結果の反映は表示済み el とスクロール位置を保持（.ir-thumb 内だけ更新）
+	const U95 = await mk('U95');
+	await U95.goto(BASE + '/img_room.html');
+	await U95.waitForSelector('button:has-text("参加")');
+	await U95.click('button:has-text("部屋作成")');
+	await U95.fill('input[name="ir-cn"]', 'R95' + Date.now().toString(36).toUpperCase());
+	await U95.fill('input[name="ir-cuid"]', 'U95');
+	await U95.fill('input[name="ir-cpw"]', 'P95pw123');
+	await U95.click('.ir-frm button:has-text("部屋作成")');
+	await U95.waitForFunction(() => window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 45000 });
+	await U95.evaluate(async () => {
+		const c = window.__IRAPP.activeCtx();
+		for (let n = 0; n < 20; n++) {
+			const cc = document.createElement('canvas');
+			cc.width = 120; cc.height = 90;
+			const g = cc.getContext('2d');
+			g.fillStyle = `hsl(${n * 17},60%,55%)`;
+			g.fillRect(0, 0, 120, 90);
+			g.fillStyle = '#111';
+			g.font = '24px sans-serif';
+			g.fillText(String(n), 10, 50);
+			const bl = await new Promise(r => cc.toBlob(r, 'image/png'));
+			await c.collection.share(new File([bl], `u95-${n}.png`, { type: 'image/png' }), { name: `u95-${n}`, mime: 'image/png', defer: true });
+		}
+		await c.collection.saveManifest();
+		await c.sheet.rebuild(c.collection.manifestEntries());
+		c.cal.setListMode(true); // 行様式（96px×件数）でスクロール余地を作る
+		c.collection.emit('changed', { added: [], removed: [] });
+	});
+	await U95.waitForFunction(() => document.querySelectorAll('.ir-thumb img[src]').length >= 3, null, { timeout: 45000 });
+	const before = await U95.evaluate(() => {
+		window.scrollTo(0, 300); // ページ全体スクロール様式（§19）での位置
+		return new Promise(res => setTimeout(() => {
+			const vh = window.innerHeight,
+				el = [...document.querySelectorAll('.ir-thumb')].find(x => {
+					const r = x.getBoundingClientRect();
+					return x._irc && x._irc.img && r.top > 40 && r.bottom < vh - 40;
+				});
+			window.__b95 = { el, img: el && el._irc.img };
+			res({ top: window.scrollY, docTall: document.documentElement.scrollHeight > vh + 200, els: document.querySelectorAll('.ir-thumb').length, withImg: document.querySelectorAll('.ir-thumb img').length, found: !!el, key: el && el._irc.key });
+		}, 1500));
+	});
+	// 1) 定期点検（§90）の setItems 反映: el・<img>・スクロール位置を保持
+	const soft = await U95.evaluate(async () => {
+		const c = window.__IRAPP.activeCtx(),
+			b = window.__b95;
+		c.sheet.thumbs.clear(); // 生成漏れを再現 → scan が rebuild+setItems（soft 経路）を呼ぶ
+		const made = await c.thumbScan();
+		await new Promise(r => setTimeout(r, 500));
+		return { made, top: window.scrollY, kept: document.contains(b.el), sameImg: !!b.el._irc.img && b.el._irc.img === b.img, key: b.el && b.el._irc.key };
+	});
+	ck('softMade95', soft.made === 3, JSON.stringify(soft));
+	ck('softKeepScroll95', before.docTall && before.found && before.top > 100 && Math.abs(soft.top - before.top) < 8 && soft.kept, JSON.stringify({ before, soft }));
+	ck('softNoThumbChurn95', soft.sameImg && soft.key === before.key, JSON.stringify({ before, soft }));
+	// 2) 添付源が変わったコマだけ .ir-thumb の内側を差し替え（el は同一）
+	const att = await U95.evaluate(async () => {
+		const c = window.__IRAPP.activeCtx(),
+			b = window.__b95,
+			h = b.el._irc.it.h10,
+			origSl = c.cal.sl.slicesOf,
+			origAt = c.attachThumb;
+		const vc = document.createElement('canvas');
+		vc.width = vc.height = 40;
+		vc.getContext('2d').fillRect(0, 0, 40, 40);
+		const cellBlob = await new Promise(r => vc.toBlob(r, 'image/jpeg')); // 実スライス相当（復号可）
+		window.__cell95 = cellBlob;
+		c.cal.sl.slicesOf = (u, i) => (u === 'FAKE95' ? Promise.resolve(i === 0 ? [window.__cell95] : []) : origSl(u, i));
+		c.attachThumb = it => { const r = origAt(it); if (it && it.h10 === h) it.thumb = { uid: 'FAKE95', idx: 0, cell: 0 }; return r; }; // 対方シート添付に変化のあった項目
+		c.setItems();
+		await new Promise(r => setTimeout(r, 900));
+		return { kept: document.contains(b.el), innerSwapped: !!b.el._irc.img && b.el._irc.img !== b.img, key: b.el._irc.key };
+	});
+	ck('softSwapInner95', att.kept && att.innerSwapped && att.key === 'irc:FAKE95.0.0', JSON.stringify(att));
+	// 3) 相手シートの再交換（同一 uid.idx.cell）で古いサムネイルを残さない（el は保持）
+	const rep = await U95.evaluate(async () => {
+		const c = window.__IRAPP.activeCtx(),
+			b = window.__b95,
+			srcOld = b.el._irc.img && b.el._irc.img.getAttribute('src');
+		const vc2 = document.createElement('canvas');
+		vc2.width = vc2.height = 40;
+		vc2.getContext('2d').fillStyle = '#0c6';
+		vc2.getContext('2d').fillRect(0, 0, 40, 40);
+		window.__cell95 = await new Promise(r => vc2.toBlob(r, 'image/jpeg')); // 同一スライス位置の内容差し替え
+		c.cal.dropSlices('FAKE95', 0);
+		c.setItems();
+		await new Promise(r => setTimeout(r, 900));
+		const srcNew = b.el._irc.img && b.el._irc.img.getAttribute('src');
+		return { kept: document.contains(b.el), changed: !!srcOld && !!srcNew && srcOld !== srcNew };
+	});
+	ck('softSliceReplace95', rep.kept && rep.changed, JSON.stringify(rep));
+	// 4) 構造が変わった setItems は従来再構築（soft を使わない）
+	const hard = await U95.evaluate(async () => {
+		const c = window.__IRAPP.activeCtx(),
+			b = window.__b95;
+		const cc = document.createElement('canvas');
+		cc.width = 100; cc.height = 80;
+		const g = cc.getContext('2d');
+		g.fillStyle = '#06f';
+		g.fillRect(0, 0, 100, 80);
+		const bl = await new Promise(r => cc.toBlob(r, 'image/png'));
+		await c.collection.share(new File([bl], 'u95-add.png', { type: 'image/png' }), { name: 'u95-add', mime: 'image/png' });
+		await c.sheet.rebuild(c.collection.manifestEntries());
+		c.collection.emit('changed', { added: [], removed: [] });
+		await new Promise(r => setTimeout(r, 900));
+		return { kept: document.contains(b.el), top: window.scrollY };
+	});
+	ck('hardRebuild95', hard.kept === false, JSON.stringify(hard));
+	await U95.close();
+}
+
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));
 const bad = errors.length || Object.values(checks).some(v => !v);
 console.log(bad ? 'SPEC INCOMPLETE' : 'SPEC OK');

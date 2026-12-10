@@ -191,9 +191,57 @@ export class RoomCalendar {
 	setItems(items) {
 		if (this.dead) return;
 		this.items = Array.isArray(items) ? items : [];
-		if (this.cal) this.cal.setItems(this.view());
+		if (this.cal) {
+			const v = this.view();
+			// v2.54 §95: 構造不変（モード+单元+单元内の h10 列）の setItems＝サムネイル確認結果の
+			// 反映など。表示済み el とスクロール位置は作り直さず、CalView は項目だけ差し替える
+			// （soft 経路）。ここでは添付源が変わったコマの .ir-thumb 内側だけを更新する。
+			// el と項目が対応しない／soft 不可なら従来再構築（作り直し）へ退避する。
+			if (this.cal.setItems(v, true) && this._softSync(v)) this.cal.setItems(v);
+		}
 		this.bindScroll();
 		this.schedulePass();
+	}
+	_srcKey(it) {
+		// buildThumb が使う objectURL キー（シート切抜 irc:uid.idx.cell / 本体生成 irb:h10）。
+		// 添付源の比較はここを単一の定義元にする（§95）
+		const t = it && it.thumb;
+		if (t && t.uid != null && t.idx != null && t.cell != null && this.sl && typeof this.sl.slicesOf === 'function') return `irc:${t.uid}.${t.idx}.${t.cell}`;
+		return `irb:${it && it.h10}`;
+	}
+	dropSlices(uid, idx) {
+		// v2.54 §95: 相手シート（uid.idx）の再交換でスライス内容が変わった場合の無効化。
+		// soft 反映では el を保持するため、従来（窓外化時の releaseThumb）に暗黙的だった
+		// data:URL の取り下げをこの手で行わないと古いサムネイル残りになる
+		const pre = `irc:${uid}.${idx}.`;
+		for (const el of this.mounts.values()) {
+			const t = el._irc ? el : el.querySelector ? el.querySelector('.ir-thumb') : null;
+			if (t && t._irc && t._irc.key && String(t._irc.key).startsWith(pre)) this.releaseThumb(t);
+		}
+		for (const k of [...this.sc.urls.keys()]) if (String(k).startsWith(pre)) this.sc.release(k);
+		this.schedulePass();
+	}
+	_softSync(list) {
+		// 戻り値 true=el と項目が対応せず（同じ位置で中身が違う）→ 呼び手は通常再構築へ退避。
+		// 表示済み el は保持し、添付源が変わったコマだけ内側（<img>/objectURL）を開放して
+		// winPass に再実体化させる。grey/badge/progress は新しい項目で塗り直す。
+		// list は view() 正規化済み（ts 補正込み）の項目列をそのまま渡す（renderItem と同一形式）
+		const byH = new Map();
+		for (const it of list || []) if (it && it.h10) byH.set(it.h10, it);
+		for (const el of this.mounts.values()) {
+			if (!el.isConnected) continue; // 窓外 DOM は winPass が回収
+			const t = el._irc ? el : el.querySelector ? el.querySelector('.ir-thumb') : null; // v2.24 §51: list は行→内側サムネイル
+			if (!t || !t._irc) continue;
+			const r = t._irc,
+				nw = byH.get(r.it && r.it.h10);
+			if (!nw) return true;
+			r.it = nw; // 新項目オブジェクトへ差し替え（添付索引・meta 更新を反映）
+			if (r.built && r.key !== this._srcKey(nw)) this.releaseThumb(t); // 添付源が変わったコマだけ
+			this.paintGray(t);
+			if (this.badgeOn) this.paintBadges(t);
+			this.paintProg(t);
+		}
+		return false;
 	}
 
 	setMode(m) {
@@ -447,7 +495,7 @@ export class RoomCalendar {
 		r.built = true;
 		const t = r.it.thumb;
 		if (t && t.uid != null && t.idx != null && t.cell != null && this.sl && typeof this.sl.slicesOf === 'function') {
-			const key = `irc:${t.uid}.${t.idx}.${t.cell}`;
+			const key = this._srcKey(r.it); // irc:uid.idx.cell（§95: _softSync と同一定義）
 			const url = this.sc.get(key);
 			if (url) { this.setSrc(el, url, key); return; }
 			this.wanted.add(key);

@@ -64,11 +64,45 @@ export class CalView {
 		this.md = m;
 		this.reb();
 	}
-	setItems(items) {
+	setItems(items, soft = false) {
 		// 表示項目 [{ts,...}] 差し替え（現在より未来の投稿は除外し、バケット/セクション再構築）
-		if (this.dead) return;
-		this.it = Array.isArray(items) ? items : [];
+		// v2.54 §95: soft=true では構造（モード＋セクション单元＋单元内の h10 列）が同一なら
+		// 項目オブジェクトだけ差し替えて DOM・スクロール位置を保持する軽量経路（true を返す）。
+		// 保持不可（单元の増減・並び变化・窓未生成）なら従来どおり再構築して false。
+		if (this.dead) return false;
+		const a = Array.isArray(items) ? items : [];
+		if (soft && this._softTo(a)) return true;
+		this.it = a;
 		this.reb();
+		return false;
+	}
+	_softTo(a) {
+		// 構造同一性の判定と in-place 反映（§95）。件数が同一なので secPx/VirtList 窓の予約は不変
+		if (this.dead || !this.vl || !this.sec.length) return false;
+		const bk = this._buckets(a),
+			units = new Map(); // 单元鍵 -> [item 降順]（buildSec と同じ grouping）
+		for (const b of bk) {
+			const u = this.uOf(b.k),
+				x = units.get(u);
+			if (x) x.push(...b.v);
+			else units.set(u, [...b.v]);
+		}
+		for (const x of units.values()) x.sort((p, q) => q.ts - p.ts);
+		const su = new Set(this.sec.map(s => s.u));
+		for (const u of units.keys()) if (!su.has(u)) return false; // 新的な单元（増日/増週）→ 再構築
+		if (units.size !== this.sec.filter(s => (s.v || []).length).length) return false;
+		for (const s of this.sec) {
+			const v = units.get(s.u) || [];
+			if (v.length !== (s.v || []).length) return false;
+			for (let i = 0; i < v.length; i++) if (v[i].h10 !== s.v[i].h10) return false; // 同一位置の中身違い
+		}
+		this.it = a;
+		this.bk = bk; // daysWith/jumpToDay・将来の再構築は新項目基準
+		for (const s of this.sec) {
+			const v = units.get(s.u);
+			if (v) s.v = v; // 後から窓に入るセクション（pgEl）も新項目を使う
+		}
+		return true;
 	}
 	daysWith() {
 		// 画像がある日の一覧（現在→過去。[{k: 0 時 ms, c: 件数}]、v2.18 §45 ピッカー用）
@@ -190,13 +224,14 @@ export class CalView {
 			},
 		});
 	}
-	bkt() {
+	_buckets(arr) {
 		// items をローカルタイム日別バケットへ（未来項目は仕様 §5.5 で表示対象外→除外。不正 ts は警告除外）
+		// bkt() と soft 判定（§95）で共用。DOM は触らない
 		const nw = Date.now(),
 			m = new Map();
 		let fut = 0,
 			bad = 0;
-		for (const it of this.it || []) {
+		for (const it of arr || []) {
 			const t = it && it.ts;
 			if (typeof t !== 'number' || !Number.isFinite(t)) {
 				bad++;
@@ -213,12 +248,15 @@ export class CalView {
 		}
 		if (fut) w(`CalView: 現在より未来の項目 ${fut} 件を表示から除外`);
 		if (bad) w(`CalView: 不正 ts の項目 ${bad} 件を表示から除外`);
-		this.bk = [...m.keys()]
+		return [...m.keys()]
 			.sort((a, b) => b - a)
 			.map(k => {
 				const d = new Date(k);
 				return { k, d, v: m.get(k).sort((x, y) => y.ts - x.ts) };
 			});
+	}
+	bkt() {
+		this.bk = this._buckets(this.it);
 	}
 	// ---- ユニット算術（モード別: 日=当日 0 時 ms / 週=周日 0 時 ms / 月=通月番号） ----
 	uOf(k) {

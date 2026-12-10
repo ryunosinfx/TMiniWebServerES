@@ -1,7 +1,7 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.53
-- 日付: 2026-12-08
+- ステータス: ドラフト v2.54
+- 日付: 2026-12-11
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
   - v1.3.3: 1024 枚投入ストレッサー（§15.11）。破綻なしを確認。併せて OPFS 他高頻度 info ログ（Y.js io）をデフォルト無効化（グローバル `__IRLOG` で復元）。共有 88.6s→33.4s、リロード後ログイン 37.6s→6.5s、一括 ZIP 28.5s→5.1s、定常 heap 22.6→4.1MB、relogin 毎の増分は消滅（増分の大半はログ保持が実体で、アプリ実体リークはノイズ水準 ≈+0.07MB/回）
@@ -2343,3 +2343,39 @@ APP_VER 2.42。
   `it.thumb` 未添付、`setOnline` で復帰すると添付される）、`genFromBodyOpfs`（不参加の
   まま `genFromBody` が OPFS 本体から生成し、`cal.sc.get('irb:<h>')` と img.src が一致）、
   `pullLiftOffline`（peerHolds のみ幽霊保持→`pull()` は 4 秒以内で戻り thumbs に生成）。
+
+## §95（v2.54）: サムネイル確認結果の反映は表示済み要素とスクロール位置を保持
+- 要求: §90 の定期点検（15 秒・3 件）や §66「サムネだけ取得」、参加/退出時の再評価で `setItems`
+  が走るが、**表示構造が変わっていなければサムネイルを作り直さない**。従来は `CalView.reb()` が
+  VirtList とセクション DOM を毎回捨てていたため ①ページ（または箱）のスクロール位置が先頭へ飛ぶ、
+  ②表示済みサムネイルが一度消えて再生成される（ちらつき）、③大規模部屋で再構築負荷が周期的に
+  発生していた。
+- 実装:
+  1. **CalView の soft 経路**: `setItems(items, soft)`。soft=true で構造が同一
+     （モード＋セクションの单元列＋各单元内の h10 列が同順同数）なら `it`/`bk`/`sec[].v` の
+     **項目オブジェクトだけ**差し替えて true を返す（VirtList・セクション DOM・スクロールは不変。
+     件数同一なので `secPx` の高さ予約も不変）。单元の増減・並び变化・窓未生成なら従来どおり
+     再構築して false。日バケット算出は `bkt()` と soft 判定が共用する `_buckets(arr)` に抽出した。
+  2. **RoomCalendar の内側反映**: soft 適用時は `_softSync(list)`（view() 正規化済みの項目列で照合）で `mounts` の `_irc.it` を新項目へ
+     差し替え、**添付源が変わったコマだけ** `releaseThumb`（内側 `<img>` と objectURL を開放、
+     el 自体は保持）→ 窓再評価 `winPass` が再実体化する。グレースケール／タグバッジ／取得進捗は
+     新項目で塗り直す。`_softSync` が true（el と項目が対応しない）を返した場合は従来再構築へ退避。
+  3. **添付源キーの単一化**: `_srcKey(it)` が `irc:<uid>.<idx>.<cell>`（対方シート切抜）または
+     `irb:<h10>`（自 OPFS 本体からの生成、§94）を返す。`buildThumb` と soft 判定が同じ定義元を
+     使い、「作り直すか否か」と「どの objectURL を使うか」がずれないようにする。
+  4. list 様式（v2.24 §51）は mount=行なので内側の `.ir-thumb` を辿って反映する。
+  5. **スライス再交換の無効化（soft 化の副作用対策）**: 従来は el 破棄時の `releaseThumb` が
+     暗黙にスライス URL（`irc:<uid>.<idx>.<cell>`）を取り下げていた。soft では el を保持するため、
+     対方シートが同位置の内容を差し替えた場合に古いサムネイルが残る。そこで
+     `RoomCalendar.dropSlices(uid, idx)`（該当プレフィックスの cache 回収＋表示中のコマを窓外化）を
+     新設し、`sheet` の `sheets` イベント（§9.2 のスライス到着・再交換）で `setItems` 前に呼ぶ。
+- 変更なし: 本体取得（`fetchBody`）・シート生成/交換（§9.2）・M 周知（soft 化は表示層のみ）。
+- テスト（img-spec 末尾・6 検査・Chromium/Firefox で実測）: `softMade95`（点検は 3 件生成）、
+  `softKeepScroll95`（list 様式でページスクロール 300px → 点検後も ±8px 以内・`.ir-thumb` el 同一）、
+  `softNoThumbChurn95`（添付不変のコマは `<img>` 要素も objectURL キーもそのまま＝ちらつきなし）、
+  `softSwapInner95`（対方シート添付へ変わったコマは el を保持したまま内側 img だけ差し替わり
+  `irc:FAKE95.0.0` になる）、`softSliceReplace95`（同一 `uid.idx.cell` の内容差し替えで
+  `dropSlices`+`setItems` → el を保持したまま img の src が更新される＝古サムの残存なし）、
+  `hardRebuild95`（1 件追加で構造変化 → 従来どおり作り直し）。
+  既定レイアウトでは `.ir-calbox`/`.cal-box` はスクロールせずページ全体スクロール（§19）のため、
+  検査はスクロール余地のある list 様式＋`window.scrollY` で測定する。
