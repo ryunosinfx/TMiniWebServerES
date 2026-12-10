@@ -2309,3 +2309,12 @@ APP_VER 2.42。
   `slicePublicAcc`（claimPk/pumping の public 化）。既存の §54 タグ同期・§66 サムネ取得の
   動作検査が移動後の実装を通る形で緑。
 
+## §93（v2.52・docs）: Caddy 案内に設定ファイル（Caddyfile）法を追記
+- 報告: Caddy の案内文に、設定文件を用意する方法も追記したい。
+- 現状: セットアップガイド `Setup.md`/`setup.html` A3 には 1 行コマンドの代替として
+  Caddyfile 法（`auto_https disable_redirects` + `local_certs` + `reverse_proxy`）が既出。
+  一方 **landing.html の H2 節（導線）** は 1 行コマンドのみで、unknown flag  note が
+  setup.html A3 へ逃がすだけだった。
+- 対応（`landing.html`）: H2 節の 1 行コマンドの直後に **Caddyfile 生成〜`caddy run --config
+  ImgrmCaddyfile --adapter caddyfile`** のブロックを追加（全 v2 共通・systemd での常用向きと
+  一文添え）。unknown flag note の参照先を「下の Caddyfile 法」に更新。
