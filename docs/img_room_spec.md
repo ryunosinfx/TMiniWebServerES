@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.51
+- ステータス: ドラフト v2.52
 - 日付: 2026-12-08
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -2276,3 +2276,36 @@ APP_VER 2.42。
 - テスト（img-spec 末尾）: A が 4 枚共有 → 2s 後 B が参加 → 再周知で **roomItems/metas ≥4**
   （`metaLateJoinAll`）とサムネイル実表示 ≥4 枚（`thumbLateJoin4`）を確認。後参加シナリオは
   従来のスイートに無かった空白域。
+
+## §92（v2.52）: 画面モジュールの結合低減（監査と分離工作）
+- 要求: 各モジュールが機能単位で独立し、他ファイルの最小読み込みで機能提供できるかの監査と、
+  改善候補の実装。
+- 監査結果（import グラフ機械抽出・37 モジュール）: **循環依存ゼロ**。imgroom の機能モジュール
+  （sheet_room/collection/sync_mode/room_calendar/room_session/bulk_dl/tag_index/hibernate/
+  offload_mode）は fan-in=1（room_app のみ）で**互いを import せず**、コンストラクタ DI
+  （capability 注入）で構成。offload_mode は import ゼロ。グローバルは window.__IRAPP 1 本の
+  みで機能コードからの参照なし。共通層（Y/Vw/ir_const/locales）は純ライブラリ。
+- 実装:
+  1. **private 到達の公式 API 化**: room_app の他モジュール private 直読み 4 体系を排除。
+     `session._st`→public `state` accessor、`_claimPk`→`claimPk` public フィールド、
+     `sync._pumping`→`pumping` getter、`cal._modeBtns` への外部直配線→**`cal.onModeRequest(fn)`**
+     （複数購読可、cal 再生成でリセット）。挙動不変。
+  2. **hibernate の注入縮約**: `new Hibernate(app)` → `new Hibernate({ safe, state })`。
+     実利用 2 メソッドのみの capability に縮約（テストは `__IRAPP.hib.now()` のまま無変更）。
+  3. **格納パス規約**: 候補とした ir_paths 分離は**済済みと判定**（STORAGE は ir_const.js の
+     共有定数で、参照 4 モジュールはすべて同一の定数モジュール経由）。追加ファイルなし。
+  4. **機能スライス分離**:
+     - 新 `thumb_pull.js`（§66 サムネだけ取得の要求側 `pull()` と応答側 `onRequest()`、
+       断片台帳 `_pend/_busy` を 1 クラスに収め DI は { collection, sheet, session, cfg,
+       setItems, toast, err } のみ）。room_app 側は per-ctx に `ctx.thumbPull` を配線し、
+       `_thumbSync/_onThumb` は薄いブリッジ化。`ctx._thPend/_thBusy` を廃止。
+     - 新 `tag_sync.js`（§46/§54 の IR.TG ペイロードビルダー q/reply/push と加算マージ純関数
+       `merge(list, tags)`。CAP=500）。登録表の保存（OPFS tagreg/）や tagIdx 再構築・クラウド
+       描画は UI 領域として room_app に残す（切り出すと ctx 往復が増え結合が悪化する領域）。
+     - ゴミ箱 UI・トランスコード生成は閉包依存（paint クロージャ）が濃く、分離は今回見送り。
+     - room_app は 3141 行 → 3057 行。
+- テスト（img-spec 末尾）: `sliceThumbPull`（ThumbPull 実体+台帳の内蔵+ctx 側痕跡ゼロ）、
+  `sliceModeApi`（onModeRequest 購読でモードタブが cfg.CAL_VIEW を永続化しつつ複数購読が共存）、
+  `slicePublicAcc`（claimPk/pumping の public 化）。既存の §54 タグ同期・§66 サムネ取得の
+  動作検査が移動後の実装を通る形で緑。
+

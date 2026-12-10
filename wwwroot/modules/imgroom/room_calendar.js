@@ -76,10 +76,14 @@ export class RoomCalendar {
 		this._tpx = this.cfg.THUMB_PX; // v1.6 §20: 表示サイズ（setThumbPx で変更可）
 		this.bar = Vw.div(this.root, { class: 'ir-calbar' });
 		this._modeBtns = new Map();
+		this._onMode = []; // v2.52 §92: onModeRequest の購読者（複数可・cal 再生成でリセット）
 		for (const m of MODES) {
 			const b = Vw.btn(this.bar, { class: 'ir-calmode', type: 'button' });
 			b.textContent = I18N.t(`btn.cal.${m}`);
-			Vw.click(b, () => this.setMode(m));
+			Vw.click(b, () => {
+				this.setMode(m);
+				for (const f of this._onMode) f(m); // v2.52 §92: モード変更の購読点（onModeRequest）
+			});
 			this._modeBtns.set(m, b);
 		}
 		// v2.18 §45: カレンダーピックアップ（画像のある任意の日へ、見出し行を最上段に）
@@ -230,6 +234,11 @@ export class RoomCalendar {
 		if (this.cal) this.cal.refresh();
 		for (const t of this._thumbsOf()) { this.paintGray(t); this.paintProg(t); } // v2.24 §51: list 行は内側サムネイルへ
 		this.schedulePass();
+	}
+
+	// v2.52 §92: モードタブクリックの購読 API（ボタン element への外部直配線の代わりに公式口）
+	onModeRequest(fn) {
+		if (typeof fn === 'function') this._onMode.push(fn); // 購読は複数列挙（永続化とテスト/再描画が共存）
 	}
 
 	destroy() {

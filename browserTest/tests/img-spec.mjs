@@ -2785,6 +2785,46 @@ await K1.close();
 	await B91.close();
 }
 
+{ // v2.52 §92: 機能スライス分離後の配線（ThumbPull 実体・onModeRequest・public accessor）
+	const S92 = await mk('S92');
+	await S92.goto(BASE + '/img_room.html');
+	await S92.waitForSelector('button:has-text("参加")');
+	await S92.click('button:has-text("部屋作成")');
+	await S92.fill('input[name="ir-cn"]', 'R92' + Date.now().toString(36).toUpperCase());
+	await S92.fill('input[name="ir-cuid"]', 'U92');
+	await S92.fill('input[name="ir-cpw"]', 'P92pw123');
+	await S92.click('.ir-frm button:has-text("部屋作成")');
+	await S92.waitForFunction(() => window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 45000 });
+	const w92 = await S92.evaluate(async () => {
+		const c = window.__IRAPP.activeCtx();
+		const tp = c.thumbPull;
+		const mode = new Promise(r => {
+			c.cal.onModeRequest(m => r(m));
+			const btns = [...document.querySelectorAll('.ir-calmode')];
+			const b = btns.find(x => x.textContent.indexOf('日') === 0) || btns[0];
+			b.click();
+			setTimeout(() => r(''), 3000);
+		});
+		const got = await mode;
+		return {
+			tp: !!(tp && typeof tp.pull === 'function' && typeof tp.onRequest === 'function'),
+			tpShared: tp._pend === null && tp._busy === false, // 台帳はインスタンス内部（ctx._thPend 廃止）
+			noCtxPend: ctx_undefined(c), // ctx に _thPend/_thBusy が残っていない
+			mode: got,
+			calCfg: window.__IRAPP.cfg.CAL_VIEW,
+			claim: 'claimPk' in c.session,
+			pumping: c.sync.pumping === null,
+		};
+		function ctx_undefined(x) {
+			return x._thPend === undefined && x._thBusy === undefined;
+		}
+	});
+	ck('sliceThumbPull', w92.tp && w92.tpShared && w92.noCtxPend, JSON.stringify(w92));
+	ck('sliceModeApi', !!w92.mode && w92.mode === w92.calCfg, JSON.stringify(w92));
+	ck('slicePublicAcc', w92.claim && w92.pumping, JSON.stringify(w92));
+	await S92.close();
+}
+
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));
 const bad = errors.length || Object.values(checks).some(v => !v);
 console.log(bad ? 'SPEC INCOMPLETE' : 'SPEC OK');

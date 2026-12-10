@@ -16,8 +16,9 @@ const PFX = 'ir.hiber.v1.',
 	TABK = 'ir.tabid.v1';
 
 export class Hibernate {
-	constructor(app, cfg = {}) {
-		this.app = app;
+	// v2.52 §92: 注入は capability 群 { safe(), state() }（app 全体参照の廃止。実利用は 2 メソッドのみ）
+	constructor(cap, cfg = {}) {
+		this.cap = cap || {};
 		this.cfg = cfg;
 		this.tabId = Hibernate.tabId();
 		this.bootAt = Date.now();
@@ -140,7 +141,7 @@ export class Hibernate {
 		}
 		if (Date.now() - this._waitFrom < this._jit) return;
 		// 安全点（転送・モーダル無し）を待つ。HIBER_WAIT_MAX_MS 超過で強制（autodl は台帳で再開）
-		if (this.app.hibernateSafe() || Date.now() - this._waitFrom > (this.cfg.HIBER_WAIT_MAX_MS || 300000)) this.now();
+		if (this.cap.safe() || Date.now() - this._waitFrom > (this.cfg.HIBER_WAIT_MAX_MS || 300000)) this.now();
 	}
 	now() { // 即時退避（テスト/手動フック: window.__IRAPP.hib.now()）
 		if (this._fired) return;
@@ -150,7 +151,7 @@ export class Hibernate {
 			this._t = null;
 		}
 		Promise.resolve()
-			.then(() => this.write(this.app.hibernateState()))
+			.then(() => this.write(this.cap.state()))
 			.catch(e => ef(e, 'hibernate.write'))
 			.then(() => this.reload());
 	}

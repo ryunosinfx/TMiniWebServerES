@@ -308,6 +308,8 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// §92 v2.52: 結合低減。private 到達排除(session.state/claimPk/sync.pumping/cal.onModeRequest 複数購読)、Hibernate は capability 注入、thumb_pull.js(§66 要求/応答+台帳)と tag_sync.js(TG ビルダー+merge 純関数)を新設、room_app はブリッジのみ(3141→3057 行)
+// §92 補記: http-10m の http10ChunkedLowMem は連続スイート実行時の GC 時期で Δrss が揺れる(閾値15MB、単独3走で4.9/-0.1/5.3MB)。失敗時は単独再走で確認
 // §91 v2.51: OPFS.ap をパス単位 promise チェーンで直列化(並行追記の seek 衝突で meta 行消失→後参加の M 再周知 4 件中 1〜2 件しか残らない不具合修正)。img-spec metaLateJoinAll/thumbLateJoin4 追加
 // §90 v2.50: 本体所持画像のサムネイル欠落を ctx.thumbScan で定期補完(15s/回、3件ずつ、manifest 游標巡回・60項目上限)。setThumb→rebuild(送出)→setItems。dispose で clearInterval
 // §89 v2.49: +N 件=CSS .cal-more(明色--ir-btn/角丸8)。末尾の空月/週のみ _trailEmpty で secPx=0・非描画（+N 下 101→50px≈2 行）。本日・day/list 空日は従来維持(img-sec 契約)。fitTail 実験は撤去

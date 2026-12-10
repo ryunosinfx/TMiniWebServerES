@@ -116,6 +116,11 @@ export class SyncMode {
 	}
 
 	// ---- 取得ループ（1 件ずつ・ユーザー操作優先）----
+	// v2.52 §92: 送信中の pump Promise（外部は public getter を読む。_pumping 直読み廃止）
+	get pumping() {
+		return this._pumping;
+	}
+
 	pump() {
 		if (!this._enabled || this._pumping) return this._pumping || Promise.resolve();
 		this._pumping = this._drain().then(r => {

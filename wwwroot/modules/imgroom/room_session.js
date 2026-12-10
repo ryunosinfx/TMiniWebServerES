@@ -847,7 +847,7 @@ export class RoomSession {
 	// v2.23 §50: 移譲証明検証 — クレーム公開鍵で 'dlg:rid:新uid' 署名を確認（鍵を持つ者しか移譲を宣言できない）
 	async _verifyDel(p) {
 		try {
-			const pk = Y.U2u(this._claimPk),
+			const pk = Y.U2u(this.claimPk),
 				pub = await crypto.subtle.importKey('spki', pk.buffer, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
 			return await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, Y.U2u(p.del).buffer, Y.s2u('dlg:' + this.rid + ':' + p.cr).buffer);
 		} catch (e) {
@@ -865,7 +865,7 @@ export class RoomSession {
 		// cr 未学習（新規参加者の初 C）ならそのまま採用。cr 既知で不一致のみ §6.9 競合扱い
 		if (!this.room.cr && p.cr) this.room.cr = p.cr;
 		const sameCr = (p.cr || '') === (this.room.cr || '');
-		if (!sameCr && p.del && this._claimPk && await this._verifyDel(p)) { // v2.23 §50: 旧作成者鍵で署名された移譲 C は競合でなく採用
+		if (!sameCr && p.del && this.claimPk && await this._verifyDel(p)) { // v2.23 §50: 旧作成者鍵で署名された移譲 C は競合でなく採用
 			this.room.cr = p.cr;
 			this._emit('cr', { cr: p.cr });
 		} else if (!sameCr) {

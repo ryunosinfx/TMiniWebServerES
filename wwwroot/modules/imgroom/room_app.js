@@ -26,6 +26,8 @@ import { OffloadMode } from './offload_mode.js';
 import { BulkDL } from './bulk_dl.js';
 import { RoomCalendar } from './room_calendar.js';
 import { TagIndex } from './tag_index.js';
+import { ThumbPull } from './thumb_pull.js';
+import { TagSync } from './tag_sync.js';
 
 const DAY = 86400000,
 	t = (k, p) => I18N.t(k, p);
@@ -89,7 +91,7 @@ export class RoomApp {
 		this.sweepOnce(); // §9.8 起動時スイープ（lastSweep 判定）
 		Vw.ael(window, 'beforeunload', () => AppSettings.flush()); // §11 書き戻し flush
 		// 一時退避（追加仕様 v1.3 §15.8）: リロード後は localStorage の退避条目（5 分以内）から自動復帰
-		this.hib = new Hibernate(this, this.cfg);
+		this.hib = new Hibernate({ safe: () => this.hibernateSafe(), state: () => this.hibernateState() }, this.cfg); // v2.52 §92: app 全体でなく capability 注入
 		const hr = await this.hib.restore();
 		if (!(hr && hr.rid && (await this.tryResume(hr)))) {
 			const h = RoomApp.hashName(); // v1.3.1: 不正 % での boot 停止防止
@@ -254,7 +256,7 @@ export class RoomApp {
 		}
 		ctx.room.cr = ctx.uid;
 		ctx.room.cg = Date.now();
-		ctx.session._claimPk = c.pk;
+		ctx.session.claimPk = c.pk; // v2.52 §92: claimPk は session の public フィールド
 		// v2.23 §50: 移譲成立を自機状態へ即反映（paintCr 待たず _crInfo を確立。以後の QR/鍵メニューも自機有効）
 		ctx._crInfo = { ok: true, self: true, cr: ctx.uid, ct: c.ct, claim: o.claim };
 		await this.pushC(ctx);
@@ -279,7 +281,7 @@ export class RoomApp {
 		const nmPlain = RoomApp.unB64(ctx.nb) || ctx.title || '',
 			v = await this._crVerify(claim, nmPlain);
 		ctx._crInfo = { claim, ok: v.ok, cr: v.cr || '', ct: (claimParse(claim) || {}).ct || 0, self: false };
-		if (ctx.session) ctx.session._claimPk = (claimParse(claim) || {}).pk || ''; // v2.23 §50: 移譲 C の del 検証用公開鍵
+		if (ctx.session) ctx.session.claimPk = (claimParse(claim) || {}).pk || ''; // v2.23 §50: 移譲 C の del 検証用公開鍵
 		if (v.ok && !ctx.room.cr && v.cr) ctx.room.cr = v.cr; // 作成者不明状態の救済: 署名検証できたクレームから認識
 		if (v.ok && claim) ctx.room.claim = claim; // v2.30 §57: 検証済み公式 claim を部屋レコードへ（pushC で周知）
 		if (v.ok && claim && ctx.room.cr === ctx.uid) this.pushC(ctx).catch(e => ef(e, 'room_app.claimPush')); // v2.30 §57: 作成者は公式 claim 入り C を即再配信（新規参加者へ周知）
@@ -1355,7 +1357,7 @@ export class RoomApp {
 		for (const ctx of this.rooms.values()) {
 			if (ctx._sharing) return false;
 			if (ctx.transfer && (ctx.transfer.in.size || ctx.transfer.out.size)) return false;
-			if (ctx.sync && ctx.sync._pumping) return false;
+			if (ctx.sync && ctx.sync.pumping) return false; // v2.52 §92: pumping は public getter
 			if (ctx.cal && ctx.cal.fetches.size) return false; // クリック取得（ビューア）中
 		}
 		return true;
@@ -1524,6 +1526,16 @@ export class RoomApp {
 		ctx._tscT = setInterval(() => {
 			ctx.thumbScan().catch(e => ef(e, 'room_app.thumbScanT'));
 		}, RoomApp.THUMB_SCAN_MS);
+		// v2.52 §92: §66 サムネイル交換の機能スライス（要求/応答を 1 台帳で共有）
+		ctx.thumbPull = new ThumbPull({
+			collection: ctx.collection,
+			sheet: ctx.sheet,
+			session: ctx.session,
+			cfg: this.cfg,
+			setItems: () => ctx.setItems(),
+			toast: m => Toast(m),
+			err: (e, tag) => ef(e, tag),
+		});
 		ctx._ingests = []; // M からの meta 取り込み（§9.4: 未所持でも meta は全員で共有→表示・sync 対象）
 		ctx._ingestMeta = async e => {
 			try {
@@ -1880,8 +1892,8 @@ export class RoomApp {
 		const ctrl = Vw.div(this.main, { class: 'ir-ctrlbar' }); // v2.1 §25: 日週月&サムネサイズを左下固定（スマホでも常時表示）
 		const btmTab = Vw.div(ctrl, { class: 'ir-calbar' }); // v2.0 §24: 日/週/月タブ（v2.1 で左下固定バー内）
 		if (ctx.cal.bar) btmTab.appendChild(ctx.cal.bar); // RoomCalendar のバーを下部へ統合（ハンドラ/on 同期は要素ごと移動）
-		for (const [m, mb] of ctx.cal._modeBtns) Vw.ael(mb, 'click', () => {
-			this.cfg.CAL_VIEW = m; // モード永続化（下部タブ統合に伴いここで記録）
+		ctx.cal.onModeRequest(m => {
+			this.cfg.CAL_VIEW = m; // モード永続化（v2.52 §92: ボタン private 直配線の代わりに公式 API）
 		});
 		const btm = Vw.div(ctrl, { class: 'ir-row ir-botrow' }); // サムネサイズはタブの次の行（§24: 行高ギリギリ・行間 1px）
 		mkSzPick(btm);
@@ -1989,6 +2001,7 @@ export class RoomApp {
 			if (ctx._mTmr) clearTimeout(ctx._mTmr); // L5: M バースト遅延
 			if (ctx._srT) clearTimeout(ctx._srT); // v2.43 §80
 			if (ctx._tscT) clearInterval(ctx._tscT); // v2.50 §90: サムネイル定期点検の停止
+			if (ctx.thumbPull) ctx.thumbPull.dispose(); // v2.52 §92
 			if (ctx.peerMap) ctx.peerMap.clear(); // M2
 			ctx.sync.dispose();
 			if (ctx.offload) ctx.offload.dispose();
@@ -2163,7 +2176,7 @@ export class RoomApp {
 	}
 	_tagAnnounce(ctx) {
 		try {
-			ctx.session.sendFrame(Protocol.mk(IR.TG, { uid: ctx.session.uid, reg: { tags: this._tagReg(ctx.rid).slice(0, 500) } }));
+			ctx.session.sendFrame(Protocol.mk(IR.TG, TagSync.push(ctx.session.uid, this._tagReg(ctx.rid).slice(0, TagSync.CAP)))); // v2.52 §92: ペイロードは tag_sync.js
 		} catch (e) {
 			ef(e, 'room_app.tagAnnounce');
 		}
@@ -2172,30 +2185,19 @@ export class RoomApp {
 		const ps = ((ctx.session.state && ctx.session.state.participants) || []).filter(x => x && x.uid && x.uid !== ctx.session.uid);
 		if (!ps.length) return;
 		const pick = ps[Math.floor(Math.random() * ps.length)].uid;
-		ctx.session.sendFrame(Protocol.mk(IR.TG, { uid: ctx.session.uid, to: pick, q: 1 }));
+		ctx.session.sendFrame(Protocol.mk(IR.TG, TagSync.q(ctx.session.uid, pick))); // v2.52 §92
 	}
 	async _onTG(ctx, p, from) {
 		const me = ctx.session.uid;
 		if (p.to && p.to !== me) return; // 宛先指定は自宛のみ処理（ループ防止）
 		if (p.q === 1) { // 照合: 自登録表を送り返す（未所持=空）
 			await this._regLoad(ctx);
-			ctx.session.sendFrame(Protocol.mk(IR.TG, { uid: me, to: p.uid || from, reg: { tags: this._tagReg(ctx.rid).slice(0, 500) } }));
+			ctx.session.sendFrame(Protocol.mk(IR.TG, TagSync.reply(me, p.uid || from, this._tagReg(ctx.rid).slice(0, TagSync.CAP)))); // v2.52 §92
 			return;
 		}
 		if (p.reg && Array.isArray(p.reg.tags)) { // 一括受信 → 不足分を自分の配下ファイルへ加算
 			const list = await this._regLoad(ctx);
-			let ch = false;
-			for (const x of p.reg.tags) {
-				if (!x) continue;
-				const t = Collection.normTag(x.t);
-				if (!t) continue;
-				const it = list.find(y => y.t === t);
-				if (!it) { list.push({ t, last: Number(x.last) || 0, n: Number(x.n) || 0 }); ch = true; }
-				else if ((Number(x.last) || 0) > it.last || (Number(x.n) || 0) > it.n) { it.last = Math.max(it.last, Number(x.last) || 0); it.n = Math.max(it.n, Number(x.n) || 0); ch = true; }
-			}
-			if (ch) {
-				list.sort((a, b) => b.last - a.last);
-				if (list.length > 500) list.length = 500;
+			if (TagSync.merge(list, p.reg.tags)) { // v2.52 §92: 加算マージ規則は tag_sync.js の純関数
 				await this._regSave(ctx);
 				if (this._tagCloudRep) this._tagCloudRep(); // 開いているビューアのクラウド更新
 			}
@@ -2573,100 +2575,14 @@ export class RoomApp {
 			ef(e, 'room_app.qrOffer');
 		}
 	}
-	// ---- v2.38 §66: サムネイルだけ取得（本体は下ろさず、PNG サム 128px 断片のみ交換）----
+	// ---- v2.38 §66: サムネイルだけ取得（v2.52 §92: 実体は thumb_pull.js の機能スライス。
+	// ここは per-ctx サービスへの薄いブリッジのみ。要求/応答の断片台帳は ThumbPull 内部）----
 	async _thumbSync() {
 		const ctx = this.activeCtx ? this.activeCtx() : null;
-		if (!ctx || !ctx.session || !ctx.sheet || !ctx.collection) return;
-		if (!ctx.session._st || !ctx.session._st.authed) return;
-		if (ctx._thBusy) return; // 連打防止（進行中に再実行しない）
-		const uid = ctx.session.uid;
-		const want = [];
-		for (const it of ctx.collection.roomItems()) { // 部屋の全件（自房 manifest 外＝本体未所持）
-			const h = it.h10;
-			if (!h || it.trashed || it.inManifest || ctx.sheet.thumbs.get(h)) continue; // 本体持つものはシート再合成で足りる
-			let holder = null;
-			for (const [pu, set] of ctx.collection.peerHolds) if (pu !== uid && set && set.has(h)) { holder = pu; break; }
-			if (holder) want.push({ h, holder }); // 保持者=本体を持つ人（サム未生成でもその場で生成できる）
-		}
-		if (!want.length) {
-			Toast(t('msg.thumbs.none'));
-			return;
-		}
-		ctx._thPend = new Map();
-		ctx._thBusy = true;
-		Toast(t('msg.thumbs.start', { n: want.length }));
-		let got = 0, i = 0;
-		const sleep = ms => new Promise(r => setTimeout(r, ms));
-		for (i = 0; i < want.length; i += 6) { // 6 件バッチ＋応答待ち（Pico 中継の送信バッファ保護 §8.6 同趣旨）
-			const batch = want.slice(i, i + 6);
-			for (const q of batch) {
-				ctx._thPend.set(q.h, { parts: {}, got: 0, n: 0, uid: q.holder, done: false });
-				try {
-					ctx.session.sendFrame({ ir: IR.P, to: q.holder, q: q.h });
-				} catch (e) {
-					ctx._thPend.delete(q.h);
-				}
-			}
-			const t0 = Date.now();
-			while (Date.now() - t0 < 6000 && batch.some(q => { const st = ctx._thPend.get(q.h); return st && !st.done; })) await sleep(250);
-			for (const q of batch) {
-				const st = ctx._thPend.get(q.h);
-				if (st && st.done) got++;
-				ctx._thPend.delete(q.h);
-			}
-		}
-		ctx._thBusy = false;
-		if (got) try { ctx.setItems(); } catch (e) { ef(e, 'room_app.thumbSet'); }
-		Toast(t(got ? 'msg.thumbs.done' : 'msg.thumbs.fail', { n: got }));
+		if (ctx && ctx.thumbPull) await ctx.thumbPull.pull();
 	}
 	async _onThumb(ctx, p, from) {
-		if (!ctx.session._st || !ctx.session._st.authed) return;
-		const uid = ctx.session.uid;
-		const sleep = ms => new Promise(r => setTimeout(r, ms));
-		if (p.q && p.to === uid) { // 依頼受信: 本体からその場でサム生成 → b64url 断片で差し出し
-			if (ctx.collection.isTrashed(p.q) || !ctx.collection.mset.has(p.q)) return;
-			let ab = null;
-			try {
-				ab = await ctx.collection.store.get(p.q); // 未保持なら無応答（nf 相当）
-			} catch (e) {
-				ef(e, 'room_app.thumbBody');
-			}
-			if (!ab) return;
-			let blob = null;
-			try { // 既定の差し出しFmt（シート合成と同じ生成経路）
-				blob = await ImgProc.thumb(ImgProc.ab2blob(ab, this.cfg.SHEET_FMT), this.cfg.THUMB_BASE_PX || 128);
-			} catch (e) {
-				ef(e, 'room_app.thumbMake');
-			}
-			if (!blob) return;
-			const b64 = Y.B2U(Y.u2B(new Uint8Array(await blob.arrayBuffer()))); // bytes→base64→b64url
-			const CH = 5500, n = Math.ceil(b64.length / CH);
-			for (let i = 0; i < n; i++) {
-				if (!ctx.session.ws) return; // 切断で断片送信中止
-				try {
-					ctx.session.sendFrame({ ir: IR.P, to: from, h: p.q, i, n, d: b64.slice(i * CH, (i + 1) * CH) });
-				} catch (e) {
-					return;
-				}
-				if (i < n - 1) await sleep(40); // 中継への連投間隔
-			}
-		} else if (p.h && Number.isInteger(p.i) && Number.isInteger(p.n) && p.to === uid) { // 断片受信: h10 キーで再接続
-			const st = ctx._thPend && ctx._thPend.get(p.h);
-			if (!st || st.done || from !== st.uid || typeof p.d !== 'string' || p.i < 0 || p.i >= p.n) return;
-			if (st.parts[p.i]) return;
-			st.parts[p.i] = p.d;
-			st.got++;
-			st.n = p.n;
-			if (st.got === p.n) try {
-				const cat = [];
-				for (let i = 0; i < p.n; i++) cat.push(st.parts[i] || '');
-				const u8 = new Uint8Array(Y.B2a(cat.join('').split('-').join('+').split('_').join('/')));
-				ctx.sheet.setThumb(p.h, new Blob([u8], { type: 'image/png' })); // 以後のシート合成はこの PNG を使う
-				st.done = true;
-			} catch (e) {
-				ef(e, 'room_app.thumbAsm');
-			}
-		}
+		if (ctx.thumbPull) await ctx.thumbPull.onRequest(p, from);
 	}
 	async qrInto(host, text, { size, file, note, secret } = {}) {
 		Vw.rc(host);
