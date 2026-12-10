@@ -1460,12 +1460,32 @@ try {
 	console.log('kJoinDiag', await K1.evaluate(() => (document.querySelector('.ir-retry, .ir-mbx')?.textContent || document.body.textContent || '').slice(0, 300)));
 	throw eK1j;
 }
+// v2.55 §96: 認証失敗（採決不 OK）でも部屋シェルは描画されるため、参加の成败は state.authed で確認する。
+// 採決は投票側ごとの PBKDF2 と REQ_TIMEOUT（§6.2）で本スイートの負荷下では 1 分近くかかることがある（90s 許容）
+const kAuth40 = await K1.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 90000, polling: 500 }).then(() => true).catch(() => false);
+if (!kAuth40) console.log('kAuthDiag40', JSON.stringify(await K1.evaluate(() => {
+	const c = window.__IRAPP.activeCtx();
+	if (!c) return { noc: 1, btns: [...document.querySelectorAll('button')].map(b => (b.textContent || '').trim()).slice(0, 12) };
+	return {
+		online: !!c.session.state.online,
+		authed: !!c.session.state.authed,
+		gave: !!c._loginGave,
+		ps: c.session.state.participants.map(x => x.uid),
+		wait: (() => {
+			const w = document.querySelector('.ir-authwait');
+			return !!w && !w.hidden;
+		})(),
+	};
+})));
+ck('keepAuthed40', kAuth40);
 console.log('kRidDbg', JSON.stringify({ Aroom: Aroom.nm, krid: await K1.evaluate(() => window.__IRAPP.activeCtx().rid), arid: await A.evaluate(() => window.__IRAPP.activeCtx().rid), khash: await K1.evaluate(() => location.hash) }));
 const kState = () => {
 	const c = window.__IRAPP.activeCtx(),
 		own = new Set(c.collection.manifest.map(e => e.h));
 	return {
 		ps: c.session.state.participants.map(x => x.uid),
+		a: !!c.session.state.authed, // v2.55 §96: 認証不成功の切り分け（シェルは描画される）
+		cr: c.room.cr,
 		th: document.querySelectorAll('.ir-thumb').length,
 		srcs: document.querySelectorAll('.ir-thumb img[src]').length,
 		nonOwnSrc: [...document.querySelectorAll('.ir-thumb img[src]')].filter(el => { const t = el.closest('.ir-thumb'); return t && t.dataset.h10 && !own.has(t.dataset.h10); }).length,
@@ -1520,14 +1540,34 @@ await N9.fill('input[name="ir-uid"]', 'NRM9');
 await N9.fill('input[name="ir-pw"]', CURPW);
 await N9.click('.ir-frm button:has-text("ログイン")');
 await N9.waitForSelector('input[type=file]', { timeout: 90000 });
-await N9.waitForFunction(() => {
-	const c = window.__IRAPP.activeCtx(),
-		own = new Set(c.collection.manifest.map(e => e.h));
-	return [...document.querySelectorAll('.ir-thumb img[src]')].some(el => {
-		const t = el.closest('.ir-thumb');
-		return !!t && !!t.dataset.h10 && !own.has(t.dataset.h10);
-	});
-}, null, { timeout: 45000, polling: 500 });
+// v2.55 §96: keep 側と同じく認証完了を先に確認する（採決は負荷下で 1 分近くかかることがある）
+const nAuth40 = await N9.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 90000, polling: 500 }).then(() => true).catch(() => false);
+if (!nAuth40) console.log('nAuthDiag40', JSON.stringify(await N9.evaluate(() => {
+	const c = window.__IRAPP.activeCtx();
+	if (!c) return { noc: 1 };
+	return { online: !!c.session.state.online, authed: !!c.session.state.authed, gave: !!c._loginGave, ps: c.session.state.participants.map(x => x.uid) };
+})));
+ck('normAuthed40', nAuth40);
+try {
+	await N9.waitForFunction(() => {
+		const c = window.__IRAPP.activeCtx(),
+			own = new Set(c.collection.manifest.map(e => e.h));
+		return [...document.querySelectorAll('.ir-thumb img[src]')].some(el => {
+			const t = el.closest('.ir-thumb');
+			return !!t && !!t.dataset.h10 && !own.has(t.dataset.h10);
+		});
+	}, null, { timeout: 60000, polling: 500 });
+} catch (eN9) {
+	console.log('nDiag', JSON.stringify(await N9.evaluate(() => {
+		const c = window.__IRAPP.activeCtx();
+		return { a: !!c.session.state.authed, ps: c.session.state.participants.map(x => x.uid), metas: c.collection.metas.size, mset: c.collection.mset.size, th: document.querySelectorAll('.ir-thumb').length };
+	})));
+	console.log('aN9Diag', JSON.stringify(await A.evaluate(() => {
+		const c = window.__IRAPP.activeCtx();
+		return { ps: c.session.state.participants.map(x => x.uid), mode: c.mode, th: document.querySelectorAll('.ir-thumb').length, mset: c.collection.mset.size };
+	})));
+	throw eN9;
+}
 const nh = await N9.evaluate(() => {
 	const c = window.__IRAPP.activeCtx(),
 		own = new Set(c.collection.manifest.map(e => e.h)),
@@ -2997,6 +3037,115 @@ await K1.close();
 	});
 	ck('hardRebuild95', hard.kept === false, JSON.stringify(hard));
 	await U95.close();
+}
+
+{ // v2.55 §96: 最終参加者退出後の別 uid 再参加（空部屋の再作成）／採決待ちの表示／誤 pw の防波
+	const st96 = p => p.evaluate(() => {
+		const c = window.__IRAPP.activeCtx();
+		if (!c) return { noc: 1 };
+		return {
+			uid: c.session.uid,
+			a: !!c.session.state.authed,
+			ps: c.session.state.participants.map(x => x.uid),
+			cr: c.room.cr,
+			cg: c.room.cg,
+			metas: c.collection.metas.size,
+			wait: (() => {
+				const w = document.querySelector('.ir-authwait');
+				return !!w && !w.hidden;
+			})(),
+		};
+	});
+	const A96 = await mk('A96');
+	await A96.goto(BASE + '/img_room.html');
+	await A96.waitForSelector('button:has-text("参加")');
+	await A96.click('button:has-text("部屋作成")');
+	const N96 = 'R96' + Date.now().toString(36).toUpperCase(),
+		P96 = 'p96pw-12345';
+	await A96.fill('input[name="ir-cn"]', N96);
+	await A96.fill('input[name="ir-cuid"]', 'U96A');
+	await A96.fill('input[name="ir-cpw"]', P96);
+	await A96.click('.ir-frm button:has-text("部屋作成")');
+	await A96.waitForFunction(() => window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 45000 });
+	const cg0 = (await st96(A96)).cg;
+	await A96.click('button:has-text("ログアウト")');
+	// 退出後のホームカードは「ログイン」または（rl クリアで）「参加」描画（エンジン差、D9 と同じ受け）
+	await A96.waitForSelector('.ir-crd', { timeout: 50000 }); // ホームの部屋カード（§5.1）
+	await A96.locator('.ir-row .ir-btn:has-text("参加")').first().click(); // ホーム下部の「参加」（カードのログイン/参加分岐に依存しない）
+	await A96.waitForSelector('.ir-frm input[name="ir-pw"]', { timeout: 20000 });
+	await A96.fill('input[name="ir-nm"]', N96);
+	await A96.fill('input[name="ir-uid"]', 'U96B'); // 別ログイン名（room.json の cr は U96A のまま）
+	await A96.fill('input[name="ir-pw"]', P96);
+	await A96.click('.ir-frm button:has-text("ログイン")');
+	ck('aloneRecreate96', await A96.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 40000, polling: 500 }).then(() => true).catch(() => false));
+	const a96 = await st96(A96);
+	ck('aloneCr96', a96.cr === 'U96B' && a96.cg !== cg0, JSON.stringify({ cg0, a96 })); // cr/cg が引き継がれ C が再周知される
+	await A96.evaluate(async () => { // 再作成後のログイン名で 1 枚共有（対方表示を検証するための保持者）
+		const c = window.__IRAPP.activeCtx(),
+			cc = document.createElement('canvas');
+		cc.width = 160;
+		cc.height = 120;
+		const g = cc.getContext('2d');
+		g.fillStyle = '#0a8';
+		g.fillRect(0, 0, 160, 120);
+		const bl = await new Promise(r => cc.toBlob(r, 'image/png'));
+		await c.collection.share(new File([bl], 'p96.png', { type: 'image/png' }), { name: 'p96', mime: 'image/png' });
+	});
+	const B96 = await mk('B96');
+	await B96.goto(BASE + '/img_room.html');
+	await B96.waitForSelector('button:has-text("参加")');
+	await B96.click('button:has-text("参加")');
+	await B96.fill('input[name="ir-nm"]', N96);
+	await B96.fill('input[name="ir-uid"]', 'U96C');
+	await B96.fill('input[name="ir-pw"]', P96);
+	await B96.click('.ir-frm button:has-text("ログイン")');
+	ck('aloneJoiner96', await B96.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 45000, polling: 500 }).then(() => true).catch(() => false));
+	ck('aloneJoinerThumb96', await B96.waitForFunction(() => {
+		const c = window.__IRAPP.activeCtx();
+		return [...document.querySelectorAll('.ir-thumb img[src]')].some(el => {
+			const t = el.closest('.ir-thumb');
+			return !!t && !!t.dataset.h10 && !c.collection.mset.has(t.dataset.h10);
+		});
+	}, null, { timeout: 60000, polling: 500 }).then(() => true).catch(() => false)); // C 再周知→採決→M→対方サムネイル
+	await B96.close();
+	const C96 = await mk('C96');
+	await C96.goto(BASE + '/img_room.html');
+	await C96.waitForSelector('button:has-text("参加")');
+	await C96.click('button:has-text("参加")');
+	await C96.fill('input[name="ir-nm"]', N96);
+	await C96.fill('input[name="ir-uid"]', 'U96D');
+	await C96.fill('input[name="ir-pw"]', 'wrong-pw-9999'); // 誤 pw: seed 証明が無いのでメンバー在室の部屋で採決 NOK になる（§96 の安全条件）
+	await C96.click('.ir-frm button:has-text("ログイン")');
+	await C96.waitForTimeout(14000);
+	const c96 = await st96(C96);
+	ck('wrongPwGuard96', !c96.a && !c96.metas, JSON.stringify(c96)); // 認証不成立・meta も受けない（cr 奪取不可）
+	await C96.close();
+	// 採決待ちの帯: メンバー 0 名かつ seed 証明なし（別プロフィールの端末）の参加は REQ_TIMEOUT×2 の間
+	// 採決待ちのまま（§96 で明示。この場合の参加経路は未決、§17）
+	await A96.click('button:has-text("ログアウト")');
+	await A96.waitForTimeout(2500);
+	const D96 = await mk('D96');
+	await D96.goto(BASE + '/img_room.html');
+	await D96.waitForSelector('button:has-text("参加")');
+	await D96.click('button:has-text("参加")');
+	await D96.fill('input[name="ir-nm"]', N96);
+	await D96.fill('input[name="ir-uid"]', 'U96E');
+	await D96.fill('input[name="ir-pw"]', P96); // 正しい pw でもこの端末は room.json を持たない＝証明なし
+	await D96.click('.ir-frm button:has-text("ログイン")');
+	ck('authWaitShown96', await D96.waitForFunction(() => {
+		const w = document.querySelector('.ir-authwait'),
+			c = window.__IRAPP.activeCtx();
+		return !!w && !w.hidden && !!c && !c.session.state.authed;
+	}, null, { timeout: 14000, polling: 200 }).then(() => true).catch(() => false));
+	// 採決応答なし（REQ_TIMEOUT×2、§6.2）で不成立となり、帯は retryBox（§34）へ引き継がれる
+	const noVote96 = await D96.waitForFunction(() => {
+		const c = window.__IRAPP.activeCtx();
+		return !!c && !c.session.state.authed && [...document.querySelectorAll('button')].some(b => (b.textContent || '').trim() === '再試行');
+	}, null, { timeout: 40000, polling: 400 }).then(() => true).catch(() => false);
+	const d96 = await st96(D96);
+	ck('emptyRoomNoProof96', noVote96 && !d96.a && !d96.metas, JSON.stringify({ noVote96, d96 }));
+	await D96.close();
+	await A96.close();
 }
 
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));

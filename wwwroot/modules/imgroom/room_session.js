@@ -401,8 +401,21 @@ export class RoomSession {
 		this._mode = m;
 		// 作成者の初回参加は採決不要（§5.3 作成処理で設定確立、§6.2 注記）: room.json の cr==自 uid かつ既存メンバー 0
 		// （保管 pw をまだ読んでいない作成直後でも確立できるよう _pw 未読は許容。cr==uid が作成者特権の根拠、§6.2）
-		if (!this._st.participants.filter(x => x.uid !== this.uid).length && this.room.cr === this.uid && (!this._pw || s === this._pw)) {
+		// v2.55 §96: メンバー 0 名では採決 O を返せる者がいないため、room.json の cr が旧ログイン名だと
+		// （最終参加者が別 uid で再参加・退出繰り返しで）特権も採決も成立せず正しい pw でも永久に入れない。
+		// そこで「メンバー 0 名 かつ この端末の保管 seed が提示 pw から再計算した seed と一致」なら
+		// 部屋を再作成（cr=自 uid / cg=現在）して認証成立させる。rid は部屋名のハッシュで pw を含まない
+		// （§8.4）ので、seed 一致なしに空部屋での参加成立を許すと部屋名を知るだけで cr を奪える→必ず要求する
+		const alone = !this._st.participants.filter(x => x.uid !== this.uid).length,
+			ownCr = this.room.cr === this.uid,
+			proven = !!this._pw && s === this._pw; // この端末が以前の参加で確立した seed と一致＝pw 所持の証明
+		if (alone && (ownCr ? !this._pw || s === this._pw : !!password && proven && !this._cDiff)) {
 			this._pwSalt = sl;
+			if (!ownCr) {
+				this._reCreate = T;
+				this.room.cr = this.uid;
+				this.room.cg = Date.now();
+			}
 			await this._startWs(); // 作成者も ws 参加が必須（C/J/M の broadcast 経路。§8.3/§6.2）
 			if (!this._st.online) return this._fail('msg.offline');
 			return this._authOk(s, sl, m);
@@ -502,6 +515,13 @@ export class RoomSession {
 		this.sendFrame(Protocol.mk('J', { uid: this.uid, gen: this.jGen, grid: [cfg.GRID_COLS || 4, cfg.GRID_ROWS || 8], md: this.mode }));
 		this._touchParticipant(this.uid, Date.now(), this.mode);
 		this._armMonth();
+		if (this._reCreate) {
+			// v2.55 §96: 空部屋の再作成で引き継いだ cr/cg（と room.json の seed）をアプリ側へ伝える。
+			// room_app は認証完了時に cr==自 uid なら C を再周知するので、以後の参加者はこの作成者設定で
+			// 採決・作成者特権を利用できる（pw/pwSalt を送らないと C が空 seed になり逆に参加不能にする）
+			this._reCreate = F;
+			this._emit('roomUpdate', { cr: this.room.cr, cg: this.room.cg, nm: this.room.nm, pw: this.room.pw, pwSalt: this.room.pwSalt, srvOn: !!this.room.srvOn, xorig: !!this.room.xorig, oa: this.room.oa || [], mx: +this.room.mx || 0 });
+		}
 		this._emit('authOk', N);
 		this._snap();
 		return T;

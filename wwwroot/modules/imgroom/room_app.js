@@ -959,12 +959,14 @@ export class RoomApp {
 		this.view = { t: 'room', rid };
 		this.activate(rid);
 		let ok = false;
+		ctx._loginGave = false; // v2.55 §96: 再試行中のセッションは採決待ち帯を再び出せるようにする
 		try {
 			ok = await ctx.session.login({ password: pw, mode, uid });
 		} catch (e) {
 			ef(e, 'room_app.login');
 		}
 		if (!ok) {
+			ctx._loginGave = true; // v2.55 §96: 採決不 OK（retryBox 表示）中は帯と二重表示にしない
 			this.retryBox(ctx); // §12 「採決応答なし」等: タブは認証待ちのまま再試行
 		} else {
 			AppSettings.setNested('MODE.' + rid, mode).catch(e => ef(e, 'room_app.mode'));
@@ -993,6 +995,14 @@ export class RoomApp {
 		const b = Vw.btn(m, { class: 'ir-btn' });
 		Vw.sT(b, t('btn.retry'));
 		Vw.click(b, () => this.tryLogin(ctx.lastTry));
+	}
+	paintAuthWait(ctx) {
+		// v2.55 §96: 採決待ち帯（接続済み・未認証）の表示切替。renderRoom と open/close/authOk/authFail で再評価する
+		if (!ctx || !ctx.authWait || !ctx.authWait.isConnected) return;
+		const s = ctx.session.state || {},
+			wait = !!s.online && !s.authed && !ctx._loginGave;
+		ctx.authWait.hidden = !wait;
+		if (wait) Vw.sT(ctx.authWait, t('msg.auth.waitMembers')); // 既存キー（未使用だった §12 採決待ち文言）を帯に昇格
 	}
 	// 再ログイン済みセッション参加（§9.12。pwSalt 有効期間内のみ再参加）
 	async rejoinRoom(rid, room, rl) {
@@ -1617,10 +1627,12 @@ export class RoomApp {
 		// ---- セッションイベント（§12 Toast/強制ログアウト）----
 		ctx.session.on('open', () => {
 			this.renderTabs();
+			this.paintAuthWait(ctx); // v2.55 §96: 再接続で採決待ちに戻る状態を帯で示す
 			if (ctx.cal) ctx.cal.refresh();
 		});
 		ctx.session.on('close', d => {
 			this.renderTabs();
+			this.paintAuthWait(ctx); // v2.55 §96: 切断中は帯を引っ込める（offline 継続は §9.7）
 			Toast(t('msg.offline') + (d && d.unreach ? t('msg.ws.unreach') : '')); // §9.7 オフライン継続 / v2.29 §56: 接続不能は接尾
 		});
 		ctx.session.on('authOk', () => {
@@ -1633,8 +1645,12 @@ export class RoomApp {
 			setTimeout(() => { try { this._tagAsk(ctx); } catch (e) { ef(e, 'room_app.tagAsk'); } }, 1500 + Math.random() * 1500); // v2.19 §46: 同期時に部屋タグ登録表を取得（遅延で参加直後の roster 確定を待つ）
 			ctx.setItems();
 			if (this.active === rid) this.renderRoom(rid);
+			else this.paintAuthWait(ctx); // v2.55 §96: 認証完了で採決待ち帯を外す（非表示部屋の分）
 		});
-		ctx.session.on('authFail', reason => Toast(t(reason || 'msg.auth.fail'))); // §12
+		ctx.session.on('authFail', reason => {
+			Toast(t(reason || 'msg.auth.fail')); // §12
+			this.paintAuthWait(ctx); // v2.55 §96: 採決不 OK は retryBox（§34）が本文を差し替えるまでの間も帯を出さない
+		});
 		ctx.session.on('roomUpdate', r => { // C 反映を ctx.room（共有側）へ同期（追加仕様: mx/srvOn）
 			Object.assign(ctx.room, r);
 			ctx.collection.cfg.MAX_IMG_BYTES = +ctx.room.mx > 0 ? +ctx.room.mx : this.cfg.MAX_IMG_BYTES;
@@ -1745,6 +1761,10 @@ export class RoomApp {
 			}
 		};
 		ctx.paintParts();
+		// v2.55 §96: online だが未認証（採決応答待ち）の部屋は使える見た目になり、失敗が下流でしか
+		// 表面化しない。状態を明示する帯を置く（認証完了で消える／不 OK は retryBox が本文を差し替える）
+		ctx.authWait = Vw.div(this.main, { class: 'ir-authwait' });
+		this.paintAuthWait(ctx);
 		// 作成者専用サブタブ: 画像 ⇄ URL QR ⇄ パスワード QR（追加仕様・作成者のみ表示）
 		if (ctx.room.cr === ctx.uid) {
 			const st = Vw.div(this.main, { class: 'ir-subtabs' });

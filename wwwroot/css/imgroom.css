@@ -163,6 +163,16 @@ body {
 	margin: 8px 0;
 	font-size: .92em;
 }
+.ir-authwait {
+	/* v2.55 §96: 接続済みだが未認証（採決応答待ち）の部屋に状態の帯を出す（認証完了で消える） */
+	background: #3b3220;
+	border: 1px solid #d9a441;
+	color: #ffe9bd;
+	padding: 8px 12px;
+	border-radius: 8px;
+	margin: 8px 0;
+	font-size: .92em;
+}
 .ir-help {
 	margin-top: 16px;
 	border: 1px solid var(--ir-line, #3a4356);
