@@ -1271,13 +1271,20 @@ ck('pwFromPack', await A.evaluate(([pk, pp]) => {
 	const R = window.__IRAPP.constructor;
 	return R.pwFromField(pk) === pp && R.pwFromField('TMIWR1:' + pp) === pp && R.pwFromField(pp) === pp;
 }, [pack, ppw]));
-await A.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+let clipGrant = true; // §39 のクリップボード検査: Firefox は clipboard-read を許可できず grantPermissions が例外（2026-11-11 導入時からの未対応）。許可できる環境だけ readText で検証し、他はトーストで確認する
+try {
+	await A.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+} catch (eGp) {
+	clipGrant = false;
+	console.log('clipGrantSkip', String((eGp && eGp.message) || eGp).slice(0, 70));
+}
 await A.click('button[aria-label="部屋設定"]');
 await A.waitForSelector('.ir-mbx h3', { timeout: 10000 });
 await A.click('.ir-mbx button:has-text("パスワードのみコピー")');
 await A.waitForTimeout(300);
-const clip = await A.evaluate(async () => await navigator.clipboard.readText());
-ck('copyPwOnly', clip === ppw && !clip.includes('TMIWR1'), (clip || '').slice(0, 12));
+const clip = clipGrant ? await A.evaluate(async () => await navigator.clipboard.readText()) : '',
+		clipToast = clipGrant ? false : await A.evaluate(() => [...document.querySelectorAll('.ir-toast')].some(x => (x.textContent || '').includes('コピー')));
+ck('copyPwOnly', clipGrant ? (clip === ppw && !clip.includes('TMIWR1')) : clipToast, (clip || (clipToast ? 'copy toast' : 'clip-read 非対応')).slice(0, 12));
 await A.click('.ir-mclose');
 await A.waitForTimeout(300);
 const E = await mk('E');
@@ -3222,6 +3229,75 @@ await K1.close();
 	await J97.close();
 	await H97.close();
 	await G97.close();
+}
+
+{ // v2.57 §98: 配信した部屋設定は自セッションへも反映される（発行後の新 pw で参加できる／srvOn が自分の採決に効く）
+	const sd98 = p => p.evaluate(() => {
+		const c = window.__IRAPP.activeCtx();
+		if (!c) return { noc: 1 };
+		return {
+			uid: c.session.uid,
+			a: !!c.session.state.authed,
+			seed: String(c.session._pw || '').slice(0, 14),
+			plain: c.plainPw || '',
+			pwSalt: c.session._pwSalt || '',
+			srvOn: !!(c.session.room && c.session.room.srvOn),
+			cr: c.room.cr,
+			ps: c.session.state.participants.map(x => x.uid),
+			votes: (c.session._voteLog || []).map(v => v.gate), // §35 投票側監査（deny gate）
+		};
+	});
+	const N98 = 'R98' + Date.now().toString(36).toUpperCase(),
+		P98 = 'p98pw-12345';
+	const A98 = await mk('A98');
+	await A98.goto(BASE + '/img_room.html');
+	await A98.waitForSelector('button:has-text("参加")');
+	await A98.click('button:has-text("部屋作成")');
+	await A98.fill('input[name="ir-cn"]', N98);
+	await A98.fill('input[name="ir-cuid"]', 'U98A');
+	await A98.fill('input[name="ir-cpw"]', P98);
+	await A98.click('.ir-frm button:has-text("部屋作成")');
+	await A98.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 45000 });
+	await A98.click('button[aria-label="部屋設定"]');
+	await A98.waitForSelector('.ir-mbx', { timeout: 10000 });
+	await A98.click('.ir-mbx .ir-rw:has-text("同期") input[type=radio]'); // §26 と同じ操作で同期（server）を許可
+	await A98.waitForSelector('.ir-toast', { timeout: 8000 });
+	const s1 = await sd98(A98);
+	ck('cfgSrvOnSession98', s1.srvOn, JSON.stringify(s1)); // ① 許可直後、採決側の srvOn が true（§6.8 の gate が自分の変更を知らないままにならない）
+	await A98.click('.ir-mclose');
+	await A98.waitForTimeout(800);
+	await A98.click('button[aria-label="部屋設定"]');
+	await A98.waitForSelector('.ir-mbx button:has-text("パスワード発行")', { timeout: 10000 });
+	await A98.click('.ir-mbx button:has-text("パスワード発行")'); // §6.3 再発行（新 seed → C 配信）
+	await A98.waitForTimeout(2500);
+	const s2 = await sd98(A98),
+		NPW = s2.plain;
+	ck('pwSeedAdopt98', !!NPW && !!s2.seed && s2.seed !== s1.seed, JSON.stringify({ s1: { seed: s1.seed, plain: s1.plain.slice(0, 6) }, s2: { seed: s2.seed, plain: NPW.slice(0, 6) } })); // ② 発行後、セッション側の seed も更新された
+	await A98.click('.ir-mclose');
+	const join98 = async (label, uid, pw) => {
+		const q = await mk(label);
+		await q.goto(BASE + '/img_room.html');
+		await q.waitForSelector('button:has-text("参加")');
+		await q.click('button:has-text("参加")');
+		await q.fill('input[name="ir-nm"]', N98);
+		await q.fill('input[name="ir-uid"]', uid);
+		await q.fill('input[name="ir-pw"]', pw);
+		await q.click('.ir-frm button:has-text("ログイン")');
+		return q;
+	};
+	const B98 = await join98('B98', 'U98B', NPW); // ③ 発行後の新しい pw で参加できる（作成者が gate=pw で拒否しない）
+	const jB = await B98.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 60000, polling: 500 }).then(() => true).catch(() => false);
+	const a2 = await sd98(A98),
+		b2 = await sd98(B98);
+	ck('issuedPwJoin98', jB && b2.a && b2.seed === a2.seed && a2.votes.indexOf('pw') < 0, JSON.stringify({ jB, a2, b2: { seed: b2.seed, ps: b2.ps } }));
+	const C98 = await join98('C98', 'U98C', P98); // ④ 発行前の古い pw は拒否される（seed 更新が単なる表示更新でないこと）
+	await C98.waitForTimeout(16000);
+	const c2 = await sd98(C98),
+		a3 = await sd98(A98);
+	ck('oldPwReject98', !c2.a && !c2.seed && a3.votes.indexOf('pw') >= 0, JSON.stringify({ c2, votes: a3.votes }));
+	await C98.close();
+	await B98.close();
+	await A98.close();
 }
 
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));

@@ -908,7 +908,7 @@ export class RoomSession {
 			return false;
 		}
 	}
-	async _onC(p) { // v2.23 §50: 移譲 del 検証のため async 化（最初の await まで同期実行は従来どおり）
+	async _onC(p, self = F) { // v2.23 §50: 移譲 del 検証のため async 化（最初の await まで同期実行は従来どおり）
 		if (p.rid && p.rid !== this.rid) return;
 		if (!(p.cg > (this.room.cg || 0))) return; // cg 古いは無視（§8.3）
 		if (!!p.xorig !== !!this.room.xorig) {
@@ -952,8 +952,15 @@ export class RoomSession {
 			return;
 		}
 		this._saveRoom(this._pw, this._pwSalt).catch(e => ef(e, 'room_session.saveRoom')); // room.json 反映（§8.3）
-		this._emit('roomUpdate', this.room); // 追加仕様: room_app 側 ctx.room（mx/srvOn 表示）へ同期
+		if (!self) this._emit('roomUpdate', this.room); // 追加仕様: room_app 側 ctx.room（mx/srvOn 表示）へ同期。v2.57 §98: 配信元（self）では app 側が既に持つため再 emit しない（pushC との往復防止）
 		this._snap();
+	}
+	// v2.57 §98: room_app.pushC が配信した設定値を、同じセッションへも反映する（受信側と同じ _onC を通すので
+	// 採用条件=cg 単調・xorig 一致・§50 移譲検証も共有する）。これが無いと配信値とセッション側の値が分裂し、
+	// ① 発行した新しい pw を作成者自身が採決で gate=pw と拒否する、② J 検知時の _sendC が古い seed を再周知して
+	// 採用済みのメンバーを戻す、③ §6.8 の srvOn 判定が自分の変更を知らない、となる（§98 実測）
+	adoptConfig(o) {
+		return this._onC(o, T);
 	}
 	// ---- 参加者表（J/B で更新・30h TTL なし=サーバ E/L 側で追跡、§9.12/§11.1 不在の表）----
 	_touchParticipant(uid, at = N, md = N) {

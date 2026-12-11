@@ -3065,6 +3065,13 @@ export class RoomApp {
 			o.del = ctx._delSig;
 			delete ctx._delSig;
 		}
+		if (ctx.session && ctx.session.adoptConfig) { // v2.57 §98: 配信した値を自セッションへも反映（採決に使う seed・J 検知時の C 再周知・§6.8 srvOn 判定が古い値のままにならないため）
+			try {
+				await ctx.session.adoptConfig(o);
+			} catch (e) {
+				ef(e, 'room_app.pushC.adopt');
+			}
+		}
 		try {
 			ctx.session.sendFrame(Protocol.mk('C', o));
 		} catch (e) {
