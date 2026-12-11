@@ -35,6 +35,9 @@ const DAY = 86400000,
 export class RoomApp {
 	static THUMB_SCAN_MS = 15000; // v2.50 §90: 本体保持画像のサムネイル欠落点検の間隔
 	static THUMB_BATCH = 3; // 同、1 回あたりの生成上限（負荷分散）
+	static HELD_MODES = ['keep', 'sync', 'server']; // v2.58 §99: manifest 採用（保持者化）は保持に同意したモードのみ（§41 のモード区別。normal/offload は取得しても保持者にならない）
+	static HELD_SCAN_CAP = 2000; // v2.58 §99: 部屋起動時に OPFS 実在を照合する件数上限（本体在→受信済み扱い）
+	static HELD_TICK_CAP = 500; // 同、15 秒巡回での継続上限（游標で前回以降から続く）
 	constructor() {
 		this.rooms = new Map(); // rid -> ctx（各部屋セッション一式）
 		this.tagIdx = new TagIndex(); // v2.25 §52: タグ↔ハッシュ索引（IndexedDB。参加/タグ変化で更新、消失時再構築）
@@ -1427,6 +1430,8 @@ export class RoomApp {
 			() => (AppSettings.state && AppSettings.state.lastSweep) || 0,
 			() => AppSettings.setState('lastSweep', Date.now()).catch(e => ef(e, 'room_app.sweepSet'))
 		).catch(e => ef(e, 'room_app.sweepRoom'));
+		// v2.58 §99: OPFS 実在分の受信済み化（初期描画を塞がないよう非同期。以降は §90 の巡回で続く）
+		Promise.resolve().then(() => this._heldAdopt(ctx, RoomApp.HELD_SCAN_CAP)).catch(e => ef(e, 'room_app.heldAdopt0'));
 		ctx.sheet = new SheetRoom({ rid, uid, store: this.store, img: ImgProc, cfg, sendFrame: s => ctx.session.sendFrame(s), transfer: ctx.transfer });
 		ctx.sheet.slices.max = mode === 'server' ? (cfg.SRV_SCACHE_MAX || 8) : (cfg.SCACHE_MAX || 64); // サーバーモード低メモリ化 v1.3
 		await ctx.sheet.scan().catch(e => ef(e, 'room_app.sheetScan'));
@@ -1504,6 +1509,7 @@ export class RoomApp {
 		ctx._tscI = 0;
 		ctx.thumbScan = async () => {
 			if (ctx.dead || (ctx.cal && ctx.cal.dead) || !ctx.sheet || !ctx.collection) return 0;
+			await this._heldAdopt(ctx, RoomApp.HELD_TICK_CAP).catch(e => ef(e, 'room_app.heldAdoptT')); // v2.58 §99: 本体実在分の受信済み化を継続（游標で続きを見る）
 			const its = ctx.collection.manifest || []; // 10 万規模で roomItems() 確保は重いため manifest 直巡回（d=ゴミ箱フラグ込み）
 			const n = its.length;
 			if (!n) return 0;
@@ -1705,10 +1711,54 @@ export class RoomApp {
 		this.rooms.set(rid, ctx);
 		return ctx;
 	}
+	// v2.58 §99: OPFS に本体が存在する項目は自動的に受信済みへ（manifest 採用=保持者化）。
+	// ビューアの自動保存（§9.2）・一括 DL（§9.10）・同期モードの自動取得で bodies/<h10> に残っても
+	// manifest 未採用のままなら「未取得」扱いで再取得され、サムネイルも body 生成に落ち続ける（spec §9.9）。
+	// metas ∖ mset を上限付きで巡回し、bodies 実在分だけ adopt する。only 指定時はその h10 だけを見る。
+	async _heldAdopt(ctx, cap = RoomApp.HELD_SCAN_CAP, only = null) {
+		if (!ctx || ctx.dead || !ctx.collection || !this.store) return 0;
+		if (!RoomApp.HELD_MODES.includes(ctx.mode)) return 0; // v2.58 §99: normal/offload では採用しない（§41）
+		const c = ctx.collection;
+		let hs = [];
+		if (Array.isArray(only)) hs = only.filter(h => h && !c.mset.has(h) && !c.isTrashed(h));
+		else {
+			// 游標は ctx._heldCur（metas 増加で再生成）。cap 内だけ進め、次巡回で続きを見る
+			if (!ctx._heldCur || ctx._heldCur.n !== c.metas.size) ctx._heldCur = { keys: Array.from(c.metas.keys()), i: 0, n: c.metas.size };
+			const cur = ctx._heldCur,
+				lim = cap > 0 ? cap : cur.keys.length;
+			for (let k = 0; k < lim && k < cur.keys.length; k++) {
+				const h = cur.keys[cur.i];
+				cur.i = (cur.i + 1) % (cur.keys.length || 1);
+				if (!h || c.mset.has(h) || c.isTrashed(h)) continue;
+				hs.push(h);
+			}
+		}
+		if (!hs.length) return 0;
+		let n = 0;
+		for (const h of hs) {
+			let held = false;
+			try {
+				held = await this.store.has(h); // bodies/<h>（HashStore.has。get と違い isEf 確認済み）
+			} catch (e) {
+				ef(e, 'room_app.heldHas');
+			}
+			if (!held) continue;
+			const meta = c.metas.get(h) || (await this.store.metaGet(h));
+			if (meta && c.adopt(meta)) n++; // §9.4 拡散: 保存した時点で保持者
+		}
+		if (!n) return 0;
+		await c.saveManifest().catch(e => ef(e, 'room_app.heldSave')); // §19 manifest 永続化
+		if (ctx.sheet) await ctx.sheet.rebuild(c.manifestEntries()).catch(e => ef(e, 'room_app.heldRebuild')); // 自保持索引の再周知（§9.2）
+		if (typeof ctx.setItems === 'function' && this.active === ctx.rid) ctx.setItems(); // サムネイル添付を local 経路へ
+		this.usageDirty();
+		if (ctx.sync) ctx.sync.onManifestUpdate(); // 未取得キューから外す（§9.9）
+		return n;
+	}
 	// v2.13 §40: 取得保持モード — 本文取得完了で OPFS 永続化+manifest 採用（自が保持者化: 以降ローカル優先・他機へも供給可）。
 	// v2.14 §41: ab=null は「本文は既にローカル」（ビューア自動保存分などの manifest 採用のみ）。mset 既存は no-op
 	async keepAdopt(ctx, h10, ab) {
 		try {
+			if (!RoomApp.HELD_MODES.includes(ctx.mode)) return; // v2.58 §99: 保持者化は keep/sync/server のみ（§41・normalNoAdopt）
 			if (ctx.collection.mset.has(h10)) return;
 			if (ab) {
 				await this.store.put(ab);
@@ -2003,6 +2053,7 @@ export class RoomApp {
 			});
 			if (n) Toast(t('msg.dl.ok'), 10000); // v2.2 §26: 一括 DL も完了表示
 			this.usageDirty();
+			if (n) await this._heldAdopt(ctx, RoomApp.HELD_SCAN_CAP); // v2.58 §99: DL で本体を置いた分も受信済み扱い（§9.10/§9.4）
 		} catch (e) {
 			ef(e, 'room_app.bulk');
 			Toast(t('msg.fetch.fail'));
@@ -2280,8 +2331,9 @@ export class RoomApp {
 		let ab0 = await blob.arrayBuffer();
 		try {
 			// 同期/表示経路で OPFS 保存を確定（保存ボタン廃止、追加仕様）
-			await this.store.put(ab0);
+			const putH = await this.store.put(ab0); // v2.58 §99: 内容アドレスで保存 → 本体実在 = 受信済み
 			this.usageDirty();
+			if (putH && ctx && !ctx.collection.mset.has(putH)) this._heldAdopt(ctx, 1, [putH]).catch(e => ef(e, 'room_app.heldAdoptV')); // 未取得扱いのまま再取得・body 生成落ちを防ぐ
 		} catch (e) {
 			ef(e, 'room_app.autosave');
 		}

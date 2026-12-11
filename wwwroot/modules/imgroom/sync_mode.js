@@ -42,6 +42,7 @@ export class SyncMode {
 		this._interlock = false; // 外部（閲覧・一括DL 等）が transfer.onProgress 経由で立てる優先フラグ
 		this._wakeRes = [];
 		this._off = []; // 購読解除関数
+		this._held = new Set(); // v2.58 §99: bodies/<h> 実在を確認済み（=受信済み）。再構築で毎回 isEf を叩かないよう据え置く
 		this._autodlDone = new Set();
 		this._autodlLoad = null;
 		this._autodlOn = false;
@@ -102,6 +103,7 @@ export class SyncMode {
 			if (it.trashed || this._isTrashed(h10)) continue; // §9.9 ゴミ箱対象は無視（物理削除後は再対象化）
 			if (this._vanished.has(h10) || this._failed.has(h10)) continue;
 			if (this._autodlOn && this._autodlDone.has(h10)) continue; // §5.7 台帳優先（bodies 欠落でも再取得しない）
+			if (this._held.has(h10)) continue; // v2.58 §99: 本体実在を確認済みは取得対象にしない（OPFS にある＝受信済み）
 			const holders = this._holders(h10, it);
 			if (!holders.length) continue; // 保持者全員退出 → 対象にしない
 			q.push({ h10, holders, ts: this._ts(it) });
@@ -156,8 +158,17 @@ export class SyncMode {
 		const h10 = item.h10;
 		if (!this.transfer || typeof this.transfer.fetch !== 'function') return;
 		try {
+			// v2.58 §99: 本体が既に OPFS にある場合は取得せず受信済み扱い（spec §9.9「自動取得で取得した画像は
+			// OPFS へ保存済みとして扱う」/§9.4 拡散）。ビューア自動保存・一括 DL で残った分もここで収束する
+			if (this.store && await this.store.has(h10)) {
+				this._held.add(h10); // 取得として数えない（既に受信済み）
+				if (this.onAdopt) await this.onAdopt(h10, null); // manifest 未採用なら採用して保持者化
+				if (this._autodlOn) this._autodlAdd(h10);
+				this._emit();
+				return;
+			}
 			const ab = await this.transfer.fetch({ h10, holders: item.holders.slice(), prio: 0 }); // 自動は最低 prio
-			if (this.isServer() && this.onAdopt) { // v2.43 §80 補完: サーバーは取得本体を manifest 採用で恒久保持（§5.7 の adopt 欠落を修正）
+			if (this.onAdopt) { // v2.43 §80 補完 + v2.58 §99: 取得本体はモード共通で manifest 採用（恒久保持）
 				try {
 					await this.onAdopt(h10, ab);
 				} catch (e) { /* 採用失敗は次回再構築で再試行 */ }
@@ -383,7 +394,7 @@ export class SyncMode {
 		try {
 			if (this.collection && typeof this.collection.holdersOf === 'function') {
 				const h = this.collection.holdersOf(h10);
-				if (h && Array.isArray(h.uids)) return h.uids; // v2.43 §80 修正: holdersOf は {uids,offline,allDeparted} を返す（旧: 配列扱いで常に空 → 自動同期が不動）
+				if (h && Array.isArray(h.uids)) return h.uids.filter(u => u !== this.uid); // v2.43 §80 修正: holdersOf は {uids,offline,allDeparted} を返す（旧: 配列扱いで常に空 → 自動同期が不動）。v2.58 §99: 自己 uid は中継が echo を無視するため対象から外す
 				if (Array.isArray(h)) return h;
 			}
 		} catch (e) { /* it.holders へフォールバック */ }

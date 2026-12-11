@@ -3300,6 +3300,113 @@ await K1.close();
 	await A98.close();
 }
 
+{ // v2.58 §99: OPFS に本体が存在する項目は、保持モードで自動的に受信済み（manifest 採用=保持者化）扱いになる
+	const st99 = (q, h) => q.evaluate(async x => {
+		const c = window.__IRAPP.activeCtx();
+		if (!c) return { noc: 1 };
+		return {
+			mset: c.collection.mset.has(x), // 自 manifest 採用=保持者（§9.4）
+			metas: c.collection.metas.has(x), // 部屋項目（§9.5 の r 名簿でも見える）
+			body: await window.__IRAPP.store.has(x), // bodies/<h>（HashStore.has）
+			holders: c.collection.holdersOf(x).uids,
+			mode: c.mode,
+		};
+	}, h);
+	const H9 = 'K99' + Date.now().toString(36).toUpperCase(),
+		P99 = 'k99-pw-12345';
+	const S99 = await mk('S99');
+	await S99.goto(BASE + '/img_room.html');
+	await S99.waitForSelector('button:has-text("参加")');
+	await S99.click('button:has-text("部屋作成")');
+	await S99.fill('input[name="ir-cn"]', H9);
+	await S99.fill('input[name="ir-cuid"]', 'U99S');
+	await S99.fill('input[name="ir-cpw"]', P99);
+	await S99.click('.ir-frm button:has-text("部屋作成")');
+	await S99.waitForSelector('input[type=file]', { timeout: 45000 });
+	const png99 = await S99.evaluate(() => { // 60x40 の単色 PNG（§51 の png51 は別ブロック内のため自前生成）
+		const cv = document.createElement('canvas');
+		cv.width = 60;
+		cv.height = 40;
+		const g = cv.getContext('2d');
+		g.fillStyle = '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0');
+		g.fillRect(0, 0, 60, 40);
+		g.fillStyle = '#fff';
+		g.fillRect(7, 0, 3, 40);
+		return cv.toDataURL('image/png').slice(22);
+	});
+	await S99.setInputFiles('input[type=file]', { name: 'held99.png', mimeType: 'image/png', buffer: Buffer.from(png99, 'base64') });
+	await S99.waitForFunction(() => window.__IRAPP.activeCtx()?.collection?.manifest?.length >= 1, null, { timeout: 30000 });
+	const XH = await S99.evaluate(() => window.__IRAPP.activeCtx().collection.manifest[0].h);
+	const j99 = async cuid => {
+		const q = await mk(cuid);
+		await q.goto(BASE + '/img_room.html');
+		await q.waitForSelector('button:has-text("参加")');
+		await q.click('button:has-text("参加")');
+		await q.fill('input[name="ir-nm"]', H9);
+		await q.fill('input[name="ir-uid"]', cuid);
+		await q.fill('input[name="ir-pw"]', P99);
+		await q.click('.ir-frm button:has-text("ログイン")');
+		await q.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 90000, polling: 500 });
+		await q.waitForFunction(h => window.__IRAPP.activeCtx().collection.metas.has(h), XH, { timeout: 40000, polling: 500 }); // 部屋項目としては見える（自 manifest にはまだ無い）
+		return q;
+	};
+	const T99 = await j99('U99T');
+	const pre99 = await st99(T99, XH);
+	ck('heldGapBaseline99', pre99.metas && !pre99.mset && !pre99.body, pre99); // 前提: 未所持（bodies 無し・manifest 未採用）
+	await T99.waitForSelector('.ir-thumb', { timeout: 30000 });
+	await T99.click('.ir-thumb'); // §9.2: 表示経路で本体を OPFS 保存（保存ボタン廃止）
+	await T99.waitForSelector('.ir-imgwrap img', { timeout: 30000 });
+	await T99.waitForTimeout(1500);
+	const v99 = await st99(T99, XH);
+	ck('normalBodyNoAdopt99', v99.body && !v99.mset && !v99.holders.includes('U99T'), v99); // ① 通常モードは本体を置いても保持者にならない（§41・normalNoAdopt と同じ線）
+	const loc99 = await T99.evaluate(async h => { // ② 本体実在ならモード共通で transfer を通さない（OPFS にある＝取得済み）
+		const c = window.__IRAPP.activeCtx();
+		const b = await c.cal.fetchBody(h);
+		return { ok: !!b && b.size > 0, q: c.transfer.queue.length, inf: c.transfer.in.size, pend: c.transfer.pend.size };
+	}, XH);
+	ck('heldLocalRead99', loc99.ok && loc99.q === 0 && loc99.inf === 0 && loc99.pend === 0, loc99);
+	await T99.selectOption('.ir-hmode', 'keep'); // §41: 保持モードへ切替（以降は本体実在分を自動採用する）
+	const sw99 = await st99(T99, XH);
+	ck('keepModeSw99', sw99.mode === 'keep' && sw99.body && !sw99.mset, sw99);
+	const ad99 = await T99.waitForFunction(h => window.__IRAPP.activeCtx().collection.mset.has(h), XH, { timeout: 30000, polling: 500 }).then(() => true).catch(() => false);
+	const a99 = await st99(T99, XH);
+	ck('heldAutoAdopt99', ad99 && a99.mset && a99.body && a99.holders.includes('U99T'), a99); // ③ keep 切替後、巡回（§90 の 15 秒）で自動的に受信済みへ
+	const gap99 = await T99.evaluate(h => { // §9.7 の X 相当（削除通知で manifest から外れ、本体は残る）を再現する
+		const c = window.__IRAPP.activeCtx();
+		c.collection._manifestRemove(h);
+		return c.collection.mset.has(h);
+	}, XH);
+	const g99 = await st99(T99, XH);
+	ck('heldGapMade99', !gap99 && g99.body && g99.metas, g99);
+	const back99 = await T99.waitForFunction(h => window.__IRAPP.activeCtx().collection.mset.has(h), XH, { timeout: 30000, polling: 500 }).then(() => true).catch(() => false);
+	ck('heldReAdopt99', back99, await st99(T99, XH)); // ④ 本体が残っている限り manifest へ自動復帰（保持者化）
+	await T99.close();
+	const W99 = await j99('U99W'); // ⑤ 同期モードの自動取得分は OPFS に残り保持者になる（spec §9.9。旧実装は取得バイトを捨てていた）
+	await W99.evaluate(h => {
+		window.__xh99 = h;
+	}, XH);
+	await W99.selectOption('.ir-hmode', 'sync');
+	// 取得（bodies 実在）と採用（manifest）は別ステップなので両成立まで待つ。activeCtx() 不在の瞬間値で例外を出さないよう守る
+	const both99 = await W99.waitForFunction(async h => {
+		const c = window.__IRAPP.activeCtx();
+		if (!c) return false;
+		return c.collection.mset.has(h) && (await window.__IRAPP.store.has(h));
+	}, XH, { timeout: 150000, polling: 1000 }).then(() => true).catch(() => false);
+	if (!both99) console.log('syncDiag99', JSON.stringify(await W99.evaluate(() => {
+		const c = window.__IRAPP.activeCtx();
+		return { mode: c && c.mode, f: c && c.sync._fetched, q: c && c.sync._queue.length, inf: c && c.sync._inflight, held: c && [...c.sync._held].length, trIn: c && c.transfer.in.size, trQ: c && c.transfer.queue.length, metas: c && c.collection.metas.size, peers: c && [...c.collection.peerHolds.keys()] };
+	})));
+	await W99.waitForTimeout(20000); // 一巡待って消えないこと（取得→採用が定着する）
+	const w99 = await st99(W99, XH);
+	ck('syncHeldAdopt99', both99 && w99.body && w99.mset && w99.holders.includes('U99W'), w99);
+	ck('syncNoSelfHolder99', await W99.evaluate(h => { // ⑥ holders に自己を載せない（自宛 Q はセッションが echo を無視して STALL する）
+		const c = window.__IRAPP.activeCtx();
+		return c.sync._holders(h, {}).filter(u => u === c.session.uid).length === 0;
+	}, XH));
+	await W99.close();
+	await S99.close();
+}
+
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));
 const bad = errors.length || Object.values(checks).some(v => !v);
 console.log(bad ? 'SPEC INCOMPLETE' : 'SPEC OK');

@@ -1,7 +1,7 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.57
-- 日付: 2026-12-11
+- ステータス: ドラフト v2.58
+- 日付: 2026-12-12
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
   - v1.3.3: 1024 枚投入ストレッサー（§15.11）。破綻なしを確認。併せて OPFS 他高頻度 info ログ（Y.js io）をデフォルト無効化（グローバル `__IRLOG` で復元）。共有 88.6s→33.4s、リロード後ログイン 37.6s→6.5s、一括 ZIP 28.5s→5.1s、定常 heap 22.6→4.1MB、relogin 毎の増分は消滅（増分の大半はログ保持が実体で、アプリ実体リークはノイズ水準 ≈+0.07MB/回）
@@ -2484,3 +2484,45 @@ APP_VER 2.42。
 - テスト: `img-spec` §98 に 4 検査（`cfgSrvOnSession98`／`pwSeedAdopt98`／`issuedPwJoin98`／`oldPwReject98`）。
   発行は部屋メニュー（作成者のみ、§5.3）、参加は部屋名入力フォーム（§7.2）から行う。
   監査は §35 の投票側 deny ログ（`session._voteLog` の gate）を使う。
+
+## §99（v2.58）: OPFS に本体が存在する項目は自動的に受信済み扱い（保持者化）する
+
+- 要求: 画像本体が `bodies/<h10>` に存在する時点で、その項目は「受信済み」でなければならない
+  （§9.4 拡散「取得・保存した時点で保持者」、§9.9「自動取得で取得した画像は OPFS へ保存済みとして扱う」）。
+  実装では本体の保存（`HashStore`）と manifest 採用（`collection.mset`＝保持者集合、§9.2）が分離していた。
+  1. **同期モード（§9.9）の自動取得は本体を保存しなかった** — `SyncMode._fetchOne` は `isServer()` のときだけ
+     `onAdopt` を呼び、それ以外のモードでは取得バイトを捨てていた（注入済みの `SyncMode.store` は未使用）。
+     manifest も採用しないため、同じ項目が manifest 更新のたびに再キューへ戻る。
+  2. **本体が既にあっても再取得した** — 自動キューの選別は `it.mine`（＝投稿者、§9.5 の `u`）だけで、
+     §9.9 の「bodies/ 不在」を見ていない。クリック取得（§8.6）も keep モード・投稿者・接続断（§48）の場合のみ
+     ローカル読みしていた。
+  3. **ビューア表示（§9.2 の自動保存）や一括 DL（§9.10）で本体を置いても保持者にならなかった** — manifest 採用が
+     走らないため他の参加者から見て保持者が増えず、サムネイルも body 生成（§90 の巡回）経路に落ち続ける。
+  4. **holders に自分が含まれた** — `holdersOf`（§9.4）は `mset` を見て自 uid を返すため、自動取得が**自分宛の Q**を
+     送り、セッションが echo を無視して STALL → 失敗計上していた（§80「自動同期が不動」の残存経路）。
+- 実装:
+  - `room_app._heldAdopt(ctx, cap, only)` — `metas ∖ mset`（ゴミ箱除く、§9.8）を上限付き游標で巡回し、`store.has` が
+     true の項目を `collection.adopt` で採用する。採用時は `saveManifest`（§19）→ `sheet.rebuild`（M 再周知、§9.2）→
+     `setItems`（添付索引の更新）→ `sync.onManifestUpdate`（未取得キューから外す）。呼び出し点は起動時
+     （初期描画を塞がないよう非同期、上限 `RoomApp.HELD_SCAN_CAP`＝2000）と §90 の 15 秒巡回
+     （`HELD_TICK_CAP`＝500、游標で続きを見る）。保存直後にも即時採用（ビューアの `store.put` 戻り値 h10、一括 DL 後）。
+  - `room_calendar.fetchBody`（§8.6） — モード共通で `bodyOf(h10)`（OPFS 直読み）を先に試し、在れば transfer を通さずに
+     返す。transfer へ渡す holders からも自 uid を除外する。
+  - `sync_mode` — 取得前に `store.has` で受信済み判定し、`_held` へ記憶してキュー再構築で再登録・`isEf` 再確認を繰り返さない。
+     取得完了後は**モード共通**で `onAdopt`（keep と同じ `keepAdopt` 経路＝`store.put` + manifest 採用 + `sheet.rebuild`）。
+     `_holders` は自 uid を除外。受信済みショートパスは `_fetched` に数えない（§9.9 のフッター計上の整合性）。
+  - モード境界（§41）: manifest 採用＝保持者化は `RoomApp.HELD_MODES = keep/sync/server` に限る。
+     `keepAdopt` と `_heldAdopt` の先頭で判定するため、通常/offload モードでは本体を OPFS に置いていても
+     保持者にならない（§41 の既存検査 `normalNoAdopt` の意味を保つ）。通常モードでも
+     「本体が在るなら再取得しない」（`fetchBody` のローカル優先）は成立する。
+- 実測効果: 通常モードで表示すると本体だけが残り保持者にならない（`bodies` 実在・`mset` 非包含）。同じ項目を再度開いても
+  transfer は動かず（`queue`/`in`/`pend` が 0 のまま Blob が返る）＝ OPFS に在る分は取得済みとして扱われる。
+  同一タブを keep へ切り替えると 15 秒巡回で `mset` 採用と `holdersOf` の自己記載が現れ、§9.7 の X 相当
+  （manifest から外れて本体が残る）を再現しても巡回で自動復帰する。同期モードでは自動取得後に
+  `bodies/<h10>` が残り保持者化する（旧実装では取得バイトを捨てていた）。
+- テスト: `img-spec` §99 に 9 検査（`heldGapBaseline99`／`normalBodyNoAdopt99`／`heldLocalRead99`／`keepModeSw99`／
+  `heldAutoAdopt99`／`heldGapMade99`／`heldReAdopt99`／`syncHeldAdopt99`／`syncNoSelfHolder99`）。
+  同期・keep への切替はヘッダーのモード選択（§41 の `.ir-hmode`）で行う。同期モードは本体の実在（`store.has`）と
+  manifest 採用が別ステップで成立するため、検査は両条件成立まで待ち、さらに 20 秒後に再確認して定着を見る。
+- 注意: `holdersOf` の自己判定は `mset`（部屋 manifest 採用）であり `bodies/` 実在そのものは見ない。§99 は
+  「本体が在る → manifest 採用（=保持者）」へ収束させる側から揃える実装で、peer 側の保持報告（M）の意味は変えない。

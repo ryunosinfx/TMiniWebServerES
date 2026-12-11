@@ -596,6 +596,15 @@ export class RoomCalendar {
 					return b1;
 				}
 			}
+			// v2.58 §99: 本体が bodies/<h10> に存在すればモード共通で取得済み扱い（transfer を通さない）。
+			// ビューア自動保存・一括 DL・同期モードの自動取得で残った分が再取得される経路を塞ぐ（spec §9.9/§9.4）
+			if (this.img && typeof this.img.bodyOf === 'function') {
+				const bL = await this.img.bodyOf(h10);
+				if (bL) {
+					if (this.afterBody) Promise.resolve(this.afterBody(h10, null)).catch(() => {});
+					return bL;
+				}
+			}
 			if (this.online && !this.online()) { // v2.21 §48: 接続断 — 画像は OPFS 実在分のみ表示（転送経路に行かない。メッセージ表示は現状のまま）
 				if (this.img && typeof this.img.bodyOf === 'function') {
 					const bl = await this.img.bodyOf(h10);
@@ -622,7 +631,7 @@ export class RoomCalendar {
 			}
 			this.setProg(h10, 0, 1);
 			try {
-				const ab = await this.tr.fetch({ h10, holders: ho && ho.uids ? ho.uids.slice() : [], prio: USER_PRIO });
+				const ab = await this.tr.fetch({ h10, holders: ho && ho.uids ? ho.uids.filter(u => u !== (this.col && this.col.uid)) : [], prio: USER_PRIO }); // v2.58 §99: 自己宛は session が echo を無視するため除く（STALL 回避）
 				this.clearProg(h10);
 				if (this.dead) return null;
 				if (!ab) { Toast(I18N.t('msg.fetch.fail')); return null; } // 失敗: null + Toast
