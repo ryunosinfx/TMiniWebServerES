@@ -865,6 +865,11 @@ input[type="file"]:active::file-selector-button {
 	text-align: left;
 }
 
+/* v2.60 §101: 節内スロット窓の行 spacer（窓外の行の高さを代替。高さは CalView が実測行高で inline 指定） */
+.cal-rsp {
+	flex-basis: 100%;
+	pointer-events: none;
+}
 /* v2.49 §89: 「+N 件」は明るい角丸ボタン（旧: inline で透明・直角） */
 .cal-more {
 	display: block;

@@ -7,7 +7,9 @@ import { w, ef } from '../Y.js';
 import { Vw } from '../Vw.js';
 import { VirtList } from './virt_list.js';
 
-const DY = 86400000, // 1 日 ms（週/月ユニット換算。DST ±1h は日差 Math.round で吸収）
+const ROW_MIN_OUT = 4, // v2.60 §101: 帯外にこれ以上の行が残る節のみ窓化（詰め直しコストとのトレードオフ）
+	ROW_PAD_PX = 96, // v2.60 §101: 節内スロット窓の上下余白（winPass の WIN_PAD_PX と同じ寸法感）
+	DY = 86400000, // 1 日 ms（週/月ユニット換算。DST ±1h は日差 Math.round で吸収）
 	HH = 26, // セクションヘッダ行高さ px
 	MD = ['month', 'week', 'day', 'list']; // v2.24 §51: list=リスト表示（日ユニット再利用） // 表示モード集合（配列完全一致で判定。文字列 includes は部分一致誤通しになるため使用禁止）
 
@@ -52,6 +54,10 @@ export class CalView {
 		this.moreTxt = opt.moreText || (n => '+' + n);
 		this.oE = opt.onExpand || null;
 		this.oS = opt.onScroll || null; // セクション内部スクロールでも窓実体化を追従させる（v1.6 §20）
+		this.virtR = opt.virtRows !== false; // v2.60 §101: 節内スロット窓化（list モードでは使わない）
+		this._hosts = new Map(); // v2.60 §101: ユニット鍵 -> 項目ホスト（rewindow の詰め直し先）
+		this._win = new Map(); // ユニット鍵 -> {lo, hi, per, rowH}（描画している行窓）
+		this._geoC = null; // 行幾何キャッシュ {wpx, ch, per, rowH}
 		this.vl = null;
 		this.box = null;
 		this.dead = false;
@@ -209,6 +215,10 @@ export class CalView {
 		}
 		this.bkt();
 		this.buildSec();
+		// v2.60 §101: 再構築では節内窓と実測行幾何を作り直す（ホスト参照は VirtualList が捨てた DOM を指す）
+		this._hosts.clear();
+		this._win.clear();
+		this._geoC = null;
 		const pg = this.pgPx(),
 			bx = this.box,
 			h = Math.max(1, Math.ceil(((bx.clientHeight || 480) + 2) / pg)), // 窓は最低でもビューポート+α を覆う
@@ -399,8 +409,12 @@ export class CalView {
 		if (this.md === 'list') hdEl.style.marginBottom = '10px'; // v2.25: ヘッダと表示領域の隙間 10px
 		hdEl.textContent = hd;
 		if (this.md === 'list' && this.hn) Vw.add(hdEl, 'span', { class: 'ir-lcols', text: this.hn() }); // v2.24 §51: 隣に列名（小・灰）
-		const ih = Vw.div(bl, {});
-		Vw.sS(ih, { display: 'contents' });
+		const virt = this.virtR && this.md !== 'list', // v2.60 §101: list は行高 96px で既に小さい（窓化しない）
+			ih = Vw.div(bl, virt ? { class: 'cal-ih' } : {});
+		// 窓化する側はホストを実ボックス化して行 spacer（flex-basis:100%）を挟めるようにする。
+		// ホスト自体が flex 行を折り返すので、ヘッダの後の項目折返しは display:contents 时代と見た目が同じ。
+		Vw.sS(ih, virt ? { display: 'flex', flexWrap: 'wrap', alignContent: 'flex-start', flexBasis: '100%' } : { display: 'contents' });
+		if (virt) this._hosts.set(s.u, ih);
 		this.fill(ih, s, s.u);
 		return bl;
 	}
@@ -420,7 +434,17 @@ export class CalView {
 		// 項目ホストへの renderItem 展開（cap 超過分は「+N 件」ボタンで cap×4 ずつ取り込み）
 		if (this.dead || !s || !s.v.length) return;
 		const shown = this.cap ? Math.min(s.v.length, this._exp.get(k) || this.cap) : s.v.length;
-		for (let i = 0; i < shown; i++) this.rit(host, s.v[i]);
+		Vw.rc(host);
+		const w = this._win.get(k); // v2.60 §101: 可視行窓の外は行 spacer で高さを代替する（節高さ・スクロール距離は不变）
+		if (w) {
+			const rows = Math.ceil(shown / w.per),
+				lo = Math.max(0, Math.min(rows, w.lo)),
+				a = Math.min(shown, lo * w.per),
+				b = Math.max(a, Math.min(shown, (w.hi + 1) * w.per));
+			if (lo > 0) Vw.add(host, 'div', { class: 'cal-rsp' }, { height: `${lo * w.rowH}px` });
+			for (let i = a; i < b; i++) this.rit(host, s.v[i]);
+			if (b < shown) Vw.add(host, 'div', { class: 'cal-rsp' }, { height: `${Math.ceil((shown - b) / w.per) * w.rowH}px` });
+		} else for (let i = 0; i < shown; i++) this.rit(host, s.v[i]);
 		if (s.v.length > shown) {
 			// セクションは内側スクロールを持つため sticky bottom で可視域下端に常時表示
 			// v2.49 §89: 見た目は CSS .cal-more（明るい角丸ボタン）へ移設
@@ -434,6 +458,76 @@ export class CalView {
 				}
 				if (this.oE) this.oE(k);
 			});
+		}
+	}
+	_rowGeo(host) {
+		// 行幾何の実測（1 行あたり個数 / 行高）。spacer 高は CSS の実寸に合わせないと項目がずれるため、
+		// 付着済みのホストから測る。測れない場合は secPx と同じ導出値（ts+8 / ts+6）へ退避する。
+		const ts = Math.max(24, this.ch - 24),
+			wpx = Math.max(120, (this.box && this.box.clientWidth) || 320) - 10,
+			fb = { per: Math.max(1, Math.floor(wpx / (ts + 6))), rowH: ts + 8, est: true };
+		if (!host || !host.parentElement || !host.parentElement.isConnected) return this._geoC || fb;
+		const th = host.children ? [...host.children].filter(e => e.classList && e.classList.contains('ir-thumb')) : [];
+		if (th.length < 2) return this._geoC || fb;
+		const r0 = th[0].getBoundingClientRect();
+		let per = 1,
+			rowH = 0;
+		for (let i = 1; i < th.length; i++) {
+			const r = th[i].getBoundingClientRect();
+			if (Math.abs(r.top - r0.top) <= 2) per++;
+			else {
+				rowH = Math.round(r.top - r0.top);
+				break;
+			}
+		}
+		if (rowH < 8) return this._geoC || fb; // 1 行しか描画していない（行跨ぎを実測できない）
+		this._geoC = { per: Math.max(1, per), rowH, wpx };
+		return this._geoC;
+	}
+	needWin(rows, cover, empty) {
+		// v2.60 §101: 窓化するのは「帯の外に ROW_MIN_OUT 行以上残る」節だけ。帯が節を覆ってしまう
+		// （低い節・広いビューポート）場合は従来と同一の DOM のままにして、詰め直しのオーバヘッドを払う。
+		// empty は節全体が帯外（上下どちらかへスクロールされている）の場合で、この時は常に窓化する。
+		if (empty) return rows > 0;
+		return rows - cover >= ROW_MIN_OUT;
+	}
+	rewindow() {
+		// v2.60 §101: 付着済み節ごとに可視行窓を測り、窓が可視行を覆わなくなったら項目ホストを詰め直す。
+		// winPass（スクロール 80ms スロットル）から呼ぶ。跨ぎ判定は「現窓が可視行を含むか」なので、
+		// 1 行スクロール毎に再構築はしない（再構築は renderItem 実行＝<img> 実体化を伴うため）。
+		if (this.dead || !this.virtR || this.md === 'list' || !this._hosts.size) return;
+		const ih = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+		if (ih <= 0) return;
+		for (const [k, host] of [...this._hosts]) {
+			const sec = host.parentElement;
+			if (!sec || !sec.isConnected) {
+				this._hosts.delete(k);
+				this._win.delete(k);
+				continue;
+			}
+			const s = this.sec.find(x => x.u === k);
+			if (!s || !s.v.length) continue;
+			const shown = this.cap ? Math.min(s.v.length, this._exp.get(k) || this.cap) : s.v.length,
+				g = this._rowGeo(host);
+			const rows = Math.ceil(shown / g.per),
+				sr = sec.getBoundingClientRect(),
+				off = sec.scrollTop || 0,
+				bt = Math.max(sr.top, 0) - ROW_PAD_PX, // 帯（上下に ROW_PAD_PX の余白）
+				bb = Math.min(sr.bottom, ih) + ROW_PAD_PX,
+				empty = bb <= bt, // 節ごと帯の外（この節の行は 1 度も映らない）
+				vlo = Math.max(0, Math.floor((bt - sr.top + off) / g.rowH)),
+				vhi = Math.min(rows - 1, Math.ceil((bb - sr.top + off) / g.rowH) - 1),
+				cover = empty ? 0 : Math.max(0, vhi - vlo + 1),
+				cur = this._win.get(k);
+			if (!this.needWin(rows, cover, empty)) {
+				if (this._win.delete(k)) this.fill(host, s, k); // 窓化不要へ戻す（全件展開）
+				continue;
+			}
+			const w = empty ? (sr.top > ih ? { lo: 0, hi: -1 } : { lo: rows, hi: rows - 1 }) : { lo: vlo, hi: vhi };
+			if (cur && cur.per === g.per && cur.rowH === g.rowH && cur.lo === w.lo && cur.hi === w.hi) continue; // 窓は変わっていない
+			if (cur && cur.hi >= cur.lo && cur.lo <= w.lo && cur.hi >= w.hi) continue; // 現窓が新しい帯を覆っている（詰め直し不要）
+			this._win.set(k, { lo: w.lo, hi: w.hi, per: g.per, rowH: g.rowH });
+			this.fill(host, s, k);
 		}
 	}
 	rit(p, it) {

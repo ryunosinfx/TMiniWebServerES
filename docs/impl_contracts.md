@@ -308,6 +308,11 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// §101 v2.60: 節内スロットの行窓化（CalView.rewindow / needWin / _rowGeo）。帯外の行は .cal-rsp spacer で
+// 代替し、節高さ（VirtList の secPx）とページ総スクロール距離は変えない。窓化は「帯外に 4 行以上残る」
+// 節と節ごと帯外の場合のみ。行幾何は実測（CSS 68px。secPx 導出値 72px で組むと項目がずれる）。
+// list モードでは使わない。無効化: CFG.CAL_VIRT_ROWS=false。winPass（80ms）から rewindow を呼ぶ。
+// 検査: img-spec §101（slotWin101/slotBand101/slotReach101/slotBack101/slotLayout101）。
 // §100 v2.59: サムネイル実体化の帯 = ビューポート ∩ 箱 ∩ セクション（winPass）。
 // §19 の箱高さ非拘束レイアウトでは box 矩形が全項目を覆い（10 万件で 64,046px）、ページ窓内
 // スロットを全て実体化していた。スロット自体（.ir-thumb 空 div）は secPx/節間隔契約のため残す。

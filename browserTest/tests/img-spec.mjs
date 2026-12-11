@@ -3422,7 +3422,7 @@ await K1.close();
 	await A100.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 90000, polling: 500 });
 	await A100.setViewportSize({ width: 420, height: 300 }); // 窓を実測より狭くして「帯外」を必ず作る
 	const f100 = [];
-	for (let i = 0; i < 48; i++) {
+	for (let i = 0; i < 90; i++) {
 		const b64 = await A100.evaluate(k => {
 			const cv = document.createElement('canvas');
 			cv.width = 64;
@@ -3435,8 +3435,8 @@ await K1.close();
 		f100.push({ name: `q${String(i).padStart(3, '0')}.png`, mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') });
 	}
 	await A100.setInputFiles('input[type=file]', f100);
-	await A100.waitForFunction(() => (window.__IRAPP.activeCtx()?.collection?.manifest?.length || 0) >= 48, null, { timeout: 200000, polling: 1500 });
-	await A100.evaluate(() => { // 同一日に 48 枚。タグを 2 件ずつ付けてバッジ対象を作る（§51 のバッジは窓判定と共通）
+	await A100.waitForFunction(() => (window.__IRAPP.activeCtx()?.collection?.manifest?.length || 0) >= 90, null, { timeout: 200000, polling: 1500 });
+	await A100.evaluate(() => { // 同一日に 90 枚。タグを 2 件ずつ付けてバッジ対象を作る（§51 のバッジは窓判定と共通）
 		const c = window.__IRAPP.activeCtx();
 		c.cal.setMode('day');
 		for (const h of Array.from(c.collection.mset)) {
@@ -3451,6 +3451,15 @@ await K1.close();
 		if (b) b.click();
 	});
 	await A100.waitForTimeout(1300);
+	const setVirt = on => A100.evaluate(async v => { // §100 の検査は「スロットが全件並ぶ」前提なので節内窓化を一時的に切る
+		const cv = window.__IRAPP.activeCtx().cal.cal;
+		cv.virtR = v;
+		cv._hosts.clear();
+		cv._win.clear();
+		cv._geoC = null;
+		cv.vl.refresh(true);
+		await new Promise(r => setTimeout(r, 800));
+	}, on);
 	const top100 = () => A100.evaluate(() => {
 		const s = document.querySelector('.cal-sec');
 		if (s) window.scrollTo({ top: s.getBoundingClientRect().top + window.scrollY, behavior: 'instant' });
@@ -3491,10 +3500,11 @@ await K1.close();
 			firstH: first && first.dataset.h10,
 		};
 	});
+	await setVirt(false);
 	await top100();
 	await A100.waitForTimeout(1000);
 	const b0 = await band100();
-	ck('bandSplit100', b0.thumbs >= 40 && b0.outB > 0 && b0.inB > 0, b0); // 前提: 48 枚スロットが帯内外に分かれている
+	ck('bandSplit100', b0.thumbs >= 40 && b0.outB > 0 && b0.inB > 0, b0); // 前提: 展開済みスロットが帯内外に分かれている（窓化 OFF で全スロット在DOM）
 	ck('bandImgOnly100', b0.outImg === 0 && b0.imgs === b0.inImg && b0.wanted === b0.imgs, b0); // ① 画面外スロットに <img>/objectURL を残さない
 	await A100.evaluate(() => window.scrollTo({ top: window.scrollY + 430, behavior: 'instant' })); // ② 帯を動かす
 	await A100.waitForTimeout(1200);
@@ -3508,6 +3518,84 @@ await K1.close();
 	await A100.waitForTimeout(1400);
 	const b3 = await band100();
 	ck('badgeBand100', b3.outImg === 0 && b3.tg > 0 && b3.tg === b3.imgs, b3);
+	// ---- v2.60 §101: 節内のスロット窓化（帯外の行は spacer で代替。節高さ・スクロール距離・項目位置は不变）----
+	await setVirt(true);
+	const geo101 = () => A100.evaluate(() => {
+	const c = window.__IRAPP.activeCtx(),
+		cv = c.cal.cal,
+		k = [...cv._exp.keys()][0],
+		s = cv.sec.find(x => x.u === k),
+		shown = Math.min(s.v.length, cv._exp.get(k) || cv.cap);
+	const pos = {};
+	for (const t of document.querySelectorAll('.ir-thumb')) {
+		if (t.dataset.h10) pos[t.dataset.h10] = Math.round(t.getBoundingClientRect().top + window.scrollY);
+	}
+	return {
+		shown,
+		thumbs: document.querySelectorAll('.ir-thumb').length,
+		rsp: document.querySelectorAll('.cal-rsp').length,
+		imgs: document.querySelectorAll('.ir-thumb img').length,
+		docH: document.documentElement.scrollHeight,
+		secH: Math.round(document.querySelector('.cal-sec').getBoundingClientRect().height),
+		win: [...cv._win.values()],
+		per: cv._geoC ? cv._geoC.per : null,
+		pos,
+		firstH: s.v[0].h10,
+		lastH: s.v[shown - 1].h10,
+		secTop: Math.round(document.querySelector('.cal-sec').getBoundingClientRect().top + window.scrollY),
+	};
+	});
+	for (let k = 0; k < 3; k++) { // さらに展開して 90 件すべて表示対象にする（窓化が効く高さになる）
+	const n = await A100.evaluate(() => {
+		const b = document.querySelector('.cal-sec .cal-more');
+		if (b) b.click();
+		return document.querySelectorAll('.cal-sec .cal-more').length;
+	});
+	await A100.waitForTimeout(1300);
+	if (!n) break;
+	}
+	await top100();
+	await A100.waitForTimeout(1300);
+	const g1 = await geo101();
+	ck('slotWin101', g1.shown >= 88 && g1.thumbs <= g1.shown - 12 && g1.rsp >= 1 && g1.win.length >= 1, g1); // ① 帯外の行はスロットを作らない（行 spacer で高さを代替）
+	ck('slotBand101', g1.imgs <= g1.thumbs && g1.thumbs < g1.shown, g1); // ② 窓化しても §100 の実体化条件（<img> は帯内のみ）は保たれる
+	await A100.evaluate(v => window.scrollTo({ top: v, behavior: 'instant' }), g1.secTop + g1.secH - 240); // ③ 節の最後までスクロール → 最後の項目が実在し実体化する
+	await A100.waitForTimeout(1400);
+	const g2 = await geo101();
+	ck('slotReach101', await A100.evaluate(h => {
+	const el = document.querySelector(`.ir-thumb[data-h10="${h}"]`);
+	return !!(el && el.isConnected) && !!(el.querySelector('img'));
+	}, g1.lastH), { lastH: g1.lastH, thumbs: g2.thumbs, win: g2.win, y: g2.pos[g1.lastH] });
+	await top100(); // ④ 戻れば先頭も再実体化（窓の詰め直りで消失しない）
+	await A100.waitForTimeout(1500);
+	const g3 = await geo101();
+	ck('slotBack101', await A100.evaluate(h => {
+	const el = document.querySelector(`.ir-thumb[data-h10="${h}"]`);
+	return !!(el && el.isConnected) && !!(el.querySelector('img'));
+	}, g1.firstH), { firstH: g1.firstH, thumbs: g3.thumbs, win: g3.win });
+	// ⑤ 窓化を切った場合と DOM 位置・ページ高さ一致（破綻なくレイアウト不変）
+	await A100.evaluate(async () => {
+	const cv = window.__IRAPP.activeCtx().cal.cal;
+	cv.virtR = false;
+	cv._hosts.clear();
+	cv._win.clear();
+	cv._geoC = null;
+	cv.vl.refresh(true);
+	await new Promise(r => setTimeout(r, 900));
+	return null;
+	});
+	await top100();
+	await A100.waitForTimeout(1500);
+	const g4 = await geo101(),
+	del = [];
+	for (const h of Object.keys(g1.pos)) if (g4.pos[h] !== undefined) del.push(Math.abs(g4.pos[h] - g1.pos[h]));
+	ck('slotLayout101', del.length >= 12 && Math.max(...del) <= 4 && g4.docH === g1.docH && g4.shown === g1.shown && g4.thumbs === g4.shown, {
+	n: del.length,
+	max: Math.max(...del),
+	docH: [g1.docH, g4.docH],
+	thumbs: [g1.thumbs, g4.thumbs],
+	shown: g4.shown,
+	});
 	await A100.close();
 }
 

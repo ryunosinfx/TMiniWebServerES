@@ -124,6 +124,7 @@ export class RoomCalendar {
 			winPages: this.cfg.CAL_WINDOW_PAGES,
 			cellPx: this.cfg.THUMB_PX + 24,
 			cellCap: this.cfg.CELL_CAP, // v1.5 §19: セル/日表示上限（超大規模で DOM 定数化）
+			virtRows: this.cfg.CAL_VIRT_ROWS !== false, // v2.60 §101: 節内の行窓（可視行以外のスロットは行 spacer で代替）
 			moreText: n => I18N.t('lbl.cal.more', { n }),
 			onExpand: () => this.schedulePass(),
 			onScroll: () => this.schedulePass(), // v1.6 §20: 月セル/日リストの内部スクロールでも実体化
@@ -341,6 +342,9 @@ export class RoomCalendar {
 		// box 矩形が部屋全体（10 万件で実測 6.4 万 px）を覆うため、ページ窓内のスロットが全て「可視」判定に
 		// なり、画面外の <img>・デコード済み bitmap・objectURL を抱えていた（10 万件/day 展開で実体化 305）。
 		// セクションは overflowY:auto で独立スクロールしうるため、上下端はセクション矩形でも絞る（cache 走査）。
+		// v2.60 §101: 節内のスロット窓（CalView.rewindow）を先に進める。詰め直された行の項目は
+		// isConnected=false で mounts から回収され、新しい可視行だけが下の帯判定で実体化する。
+		if (this.cal && typeof this.cal.rewindow === 'function') this.cal.rewindow();
 		const bb = box.getBoundingClientRect(),
 			ih = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0,
 			legacy = ih <= 0, // 寸法が取れない環境（headless 例外）では従来の箱矩形に退避
