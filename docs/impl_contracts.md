@@ -308,6 +308,11 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// §100 v2.59: サムネイル実体化の帯 = ビューポート ∩ 箱 ∩ セクション（winPass）。
+// §19 の箱高さ非拘束レイアウトでは box 矩形が全項目を覆い（10 万件で 64,046px）、ページ窓内
+// スロットを全て実体化していた。スロット自体（.ir-thumb 空 div）は secPx/節間隔契約のため残す。
+// タグバッジ（.ir-tgline）は buildThumb で生成・releaseThumb で除去（paintBadges は !r.built で作らない）。
+// innerHeight が取れない環境のみ従来の箱矩形へ退避。検査: img-spec §100（bandImgOnly100 ほか 5）。
 // §99 v2.58: OPFS 実在＝受信済み。room_app._heldAdopt(ctx, cap, only) は metas∖mset（ゴミ箱除く）を游標で巡回し、
 //   store.has(h) が true の項目を collection.adopt で採用 → saveManifest → sheet.rebuild → setItems → sync.onManifestUpdate。
 //   呼び出しは部屋起動（HELD_SCAN_CAP=2000・非同期）／§90 の 15 秒巡回（HELD_TICK_CAP=500）／ビューア store.put 直後（only=[h]）／一括 DL 後。

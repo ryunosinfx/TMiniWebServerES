@@ -5,7 +5,9 @@
  * RoomCalendar — CalView（ページ窓 CAL_WINDOW_PAGES）+ 項目レベルの自前窓制御（IO 不使用・
  * getBoundingClientRect で可視日セルの項目のみサムネイル DOM 生成、他は高さ THUMB_PX の
  * placeholder）。サムネイル objectURL は私有 SliceCache。窓外（スクロール/ページ窓）で
- * <img> 除去 + release。グレースケール + msg.offline.gray Badge。取得中 Progress は
+ * <img> 除去 + release。v2.59 §100: 窓判定はビューポート∩箱∩セクションの帯（箱高さ非拘束
+ * レイアウトで box 矩形が全項目を覆い、画面外まで実体化していた問題を限定）。タグバッジも
+ * 実体化時のみ生成。グレースケール + msg.offline.gray Badge。取得中 Progress は
  * クラス ir-prog + data-h10 で照合し、窓外でも Map に保持して再描画時反映。
  * collection / slices / transfer / img は注入依存（import しない）。
  */
@@ -329,13 +331,23 @@ export class RoomCalendar {
 	}
 
 	winPass() {
-		// 窓内マウントを舐め、CalView スクロール窓に交わるものだけサムネイル実体化、
-		// 窓外は placeholder div（高さ THUMB_PX）へ格下げ + objectURL release。
+		// 窓内マウントを舐め、**ビューポートに実際に交わるものだけ**サムネイル実体化、
+		// 窓外は placeholder div（高さ THUMB_PX）へ格下げ + objectURL release + バッジ除去。
 		// ページ窓外で CalView/VirtList が除去した DOM（isConnected=false）もここで回収。
 		if (this.dead) return;
 		const box = this._bx;
 		if (!box) return;
-		const bb = box.getBoundingClientRect();
+		// v2.59 §100: 実体化判定を「ビューポート ∩ 箱」の帯へ絞り込む。§19 の箱高さ非拘束レイアウトでは
+		// box 矩形が部屋全体（10 万件で実測 6.4 万 px）を覆うため、ページ窓内のスロットが全て「可視」判定に
+		// なり、画面外の <img>・デコード済み bitmap・objectURL を抱えていた（10 万件/day 展開で実体化 305）。
+		// セクションは overflowY:auto で独立スクロールしうるため、上下端はセクション矩形でも絞る（cache 走査）。
+		const bb = box.getBoundingClientRect(),
+			ih = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0,
+			legacy = ih <= 0, // 寸法が取れない環境（headless 例外）では従来の箱矩形に退避
+			vt = legacy ? bb.top : Math.max(bb.top, 0),
+			vb = legacy ? bb.bottom : Math.min(bb.bottom, ih),
+			srs = this._srs || (this._srs = new Map());
+		srs.clear();
 		for (const [id, el] of this.mounts) {
 			// v2.24 §51: list ではマウント＝行。内側の .ir-thumb（_irc 保持）を実体化/解放する
 			const tEl = el._irc ? el : el.querySelector ? el.querySelector('.ir-thumb') : null;
@@ -345,8 +357,16 @@ export class RoomCalendar {
 				continue;
 			}
 			if (!tEl || !tEl._irc) continue;
-			const r = tEl.getBoundingClientRect();
-			if (r.bottom > bb.top - WIN_PAD_PX && r.top < bb.bottom + WIN_PAD_PX) this.buildThumb(tEl);
+			const r = tEl.getBoundingClientRect(),
+				sec = tEl.closest ? tEl.closest('.cal-sec') : null;
+			let sr = sec ? srs.get(sec) : null;
+			if (sec && sr === undefined) {
+				sr = sec.getBoundingClientRect();
+				srs.set(sec, sr);
+			}
+			const t = sr ? Math.max(vt, sr.top) : vt,
+				b = sr ? Math.min(vb, sr.bottom) : vb;
+			if (r.bottom > t - WIN_PAD_PX && r.top < b + WIN_PAD_PX) this.buildThumb(tEl);
 			else this.releaseThumb(tEl);
 		}
 	}
@@ -423,6 +443,7 @@ export class RoomCalendar {
 			r.tgEl = null;
 		}
 		if (!this.badgeOn) return;
+		if (!r.built) return; // v2.59 §100: 未実体化（可視帯外）のバッジは作らない（上の除去で窓外解除も兼用）
 		const tg = r.it.tg || (r.it.meta && r.it.meta.tg) || [];
 		if (!tg.length) return;
 		const ln = Vw.add(el, 'div', { class: 'ir-tgline' });
@@ -493,6 +514,7 @@ export class RoomCalendar {
 		const r = el._irc;
 		if (r.built) return;
 		r.built = true;
+		if (this.badgeOn) this.paintBadges(el); // v2.59 §100: タグバッジ（.ir-tgline + 最大 5 子）も可視帯のみで生成
 		const t = r.it.thumb;
 		if (t && t.uid != null && t.idx != null && t.cell != null && this.sl && typeof this.sl.slicesOf === 'function') {
 			const key = this._srcKey(r.it); // irc:uid.idx.cell（§95: _softSync と同一定義）
@@ -535,6 +557,10 @@ export class RoomCalendar {
 	releaseThumb(el) {
 		// <img> 除去 + objectURL revoke（窓外）。placeholder 化
 		const r = el._irc;
+		if (r.tgEl) {
+			Vw.rm(r.tgEl); // v2.59 §100: バッジも実体化対象。可視帯外へ出たら DOM を戻す
+			r.tgEl = null;
+		}
 		if (!r.built && !r.img && !r.key) return;
 		r.built = false;
 		if (r.img) { Vw.rm(r.img); r.img = null; }

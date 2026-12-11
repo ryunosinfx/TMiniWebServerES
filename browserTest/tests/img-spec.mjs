@@ -3407,6 +3407,110 @@ await K1.close();
 	await S99.close();
 }
 
+{ // v2.59 §100: サムネイル実体化は「ビューポート ∩ 箱 ∩ セクション」の帯に限定（画面外に <img>/bitmap を持たせない）
+	const H100 = 'K100' + Date.now().toString(36).toUpperCase(),
+		P100 = 'k100-pw-12345';
+	const A100 = await mk('A100');
+	await A100.goto(BASE + '/img_room.html');
+	await A100.waitForSelector('button:has-text("参加")');
+	await A100.click('button:has-text("部屋作成")');
+	await A100.fill('input[name="ir-cn"]', H100);
+	await A100.fill('input[name="ir-cuid"]', 'U100A');
+	await A100.fill('input[name="ir-cpw"]', P100);
+	await A100.click('.ir-frm button:has-text("部屋作成")');
+	await A100.waitForSelector('input[type=file]', { timeout: 45000 });
+	await A100.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 90000, polling: 500 });
+	await A100.setViewportSize({ width: 420, height: 300 }); // 窓を実測より狭くして「帯外」を必ず作る
+	const f100 = [];
+	for (let i = 0; i < 48; i++) {
+		const b64 = await A100.evaluate(k => {
+			const cv = document.createElement('canvas');
+			cv.width = 64;
+			cv.height = 48;
+			const g = cv.getContext('2d');
+			g.fillStyle = `hsl(${(k * 17) % 360} 65% 55%)`;
+			g.fillRect(0, 0, 64, 48);
+			return cv.toDataURL('image/png').slice(22);
+		}, i);
+		f100.push({ name: `q${String(i).padStart(3, '0')}.png`, mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') });
+	}
+	await A100.setInputFiles('input[type=file]', f100);
+	await A100.waitForFunction(() => (window.__IRAPP.activeCtx()?.collection?.manifest?.length || 0) >= 48, null, { timeout: 200000, polling: 1500 });
+	await A100.evaluate(() => { // 同一日に 48 枚。タグを 2 件ずつ付けてバッジ対象を作る（§51 のバッジは窓判定と共通）
+		const c = window.__IRAPP.activeCtx();
+		c.cal.setMode('day');
+		for (const h of Array.from(c.collection.mset)) {
+			const m = c.collection.metas.get(h);
+			if (m) m.tg = ['t100a', 't100b'];
+		}
+		c.setItems();
+	});
+	await A100.waitForTimeout(1400);
+	await A100.evaluate(() => {
+		const b = document.querySelector('.cal-sec .cal-more'); // cap 12 → 48 件を全部スロット化（帯外が必ず出る）
+		if (b) b.click();
+	});
+	await A100.waitForTimeout(1300);
+	const top100 = () => A100.evaluate(() => {
+		const s = document.querySelector('.cal-sec');
+		if (s) window.scrollTo({ top: s.getBoundingClientRect().top + window.scrollY, behavior: 'instant' });
+	});
+	const band100 = () => A100.evaluate(() => {
+		const c = window.__IRAPP.activeCtx(),
+			cv = c.cal.cal,
+			bb = cv.box.getBoundingClientRect(),
+			ih = window.innerHeight,
+			vt = Math.max(bb.top, 0),
+			vb = Math.min(bb.bottom, ih);
+		let inB = 0,
+			outB = 0,
+			inImg = 0,
+			outImg = 0;
+		const first = document.querySelector('.ir-thumb');
+		for (const t of document.querySelectorAll('.ir-thumb')) {
+			const r = t.getBoundingClientRect(),
+				inb = r.bottom > vt - 96 && r.top < vb + 96;
+			if (inb) {
+				inB++;
+				if (t.querySelector('img')) inImg++;
+			} else {
+				outB++;
+				if (t.querySelector('img')) outImg++;
+			}
+		}
+		return {
+			thumbs: document.querySelectorAll('.ir-thumb').length,
+			imgs: document.querySelectorAll('.ir-thumb img').length,
+			tg: document.querySelectorAll('.ir-tgline').length,
+			wanted: c.cal.wanted.size,
+			inB,
+			outB,
+			inImg,
+			outImg,
+			firstImg: !!(first && first.querySelector('img')),
+			firstH: first && first.dataset.h10,
+		};
+	});
+	await top100();
+	await A100.waitForTimeout(1000);
+	const b0 = await band100();
+	ck('bandSplit100', b0.thumbs >= 40 && b0.outB > 0 && b0.inB > 0, b0); // 前提: 48 枚スロットが帯内外に分かれている
+	ck('bandImgOnly100', b0.outImg === 0 && b0.imgs === b0.inImg && b0.wanted === b0.imgs, b0); // ① 画面外スロットに <img>/objectURL を残さない
+	await A100.evaluate(() => window.scrollTo({ top: window.scrollY + 430, behavior: 'instant' })); // ② 帯を動かす
+	await A100.waitForTimeout(1200);
+	const b1 = await band100();
+	ck('bandShift100', b1.outImg === 0 && b1.imgs === b1.inImg && !b1.firstImg, b1); // 先頭は帯外 → <img> は解消される
+	await top100(); // ③ 戻れば再実体化（スクロール往復で破綻しない）
+	await A100.waitForTimeout(1200);
+	const b2 = await band100();
+	ck('bandBack100', b2.firstImg && b2.outImg === 0 && b2.imgs === b2.inImg, b2);
+	await A100.evaluate(() => window.__IRAPP.activeCtx().cal.setBadge(true)); // ④ タグバッジも実体化対象のみ
+	await A100.waitForTimeout(1400);
+	const b3 = await band100();
+	ck('badgeBand100', b3.outImg === 0 && b3.tg > 0 && b3.tg === b3.imgs, b3);
+	await A100.close();
+}
+
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));
 const bad = errors.length || Object.values(checks).some(v => !v);
 console.log(bad ? 'SPEC INCOMPLETE' : 'SPEC OK');
