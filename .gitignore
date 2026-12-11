@@ -17,6 +17,8 @@ browserTest/out/
 .ff-run/
 .ff-profile/
 browserTest/tests/err*.log
+# 診断専用の使い捨てハーネス（再現手順の切り分け用。検査は browserTest/tests/img-spec.mjs へ昇格させてコミットする）
+browserTest/tests/_tmp*.mjs
 .tmp/
 *.log
 tools/deps/node_modules/
