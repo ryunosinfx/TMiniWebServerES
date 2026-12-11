@@ -3078,7 +3078,7 @@ await K1.close();
 	await A96.fill('input[name="ir-uid"]', 'U96B'); // 別ログイン名（room.json の cr は U96A のまま）
 	await A96.fill('input[name="ir-pw"]', P96);
 	await A96.click('.ir-frm button:has-text("ログイン")');
-	ck('aloneRecreate96', await A96.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 40000, polling: 500 }).then(() => true).catch(() => false));
+	ck('aloneRecreate96', await A96.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 70000, polling: 500 }).then(() => true).catch(() => false));
 	const a96 = await st96(A96);
 	ck('aloneCr96', a96.cr === 'U96B' && a96.cg !== cg0, JSON.stringify({ cg0, a96 })); // cr/cg が引き継がれ C が再周知される
 	await A96.evaluate(async () => { // 再作成後のログイン名で 1 枚共有（対方表示を検証するための保持者）
@@ -3100,7 +3100,7 @@ await K1.close();
 	await B96.fill('input[name="ir-uid"]', 'U96C');
 	await B96.fill('input[name="ir-pw"]', P96);
 	await B96.click('.ir-frm button:has-text("ログイン")');
-	ck('aloneJoiner96', await B96.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 45000, polling: 500 }).then(() => true).catch(() => false));
+	ck('aloneJoiner96', await B96.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 60000, polling: 500 }).then(() => true).catch(() => false));
 	ck('aloneJoinerThumb96', await B96.waitForFunction(() => {
 		const c = window.__IRAPP.activeCtx();
 		return [...document.querySelectorAll('.ir-thumb img[src]')].some(el => {
@@ -3117,7 +3117,7 @@ await K1.close();
 	await C96.fill('input[name="ir-uid"]', 'U96D');
 	await C96.fill('input[name="ir-pw"]', 'wrong-pw-9999'); // 誤 pw: seed 証明が無いのでメンバー在室の部屋で採決 NOK になる（§96 の安全条件）
 	await C96.click('.ir-frm button:has-text("ログイン")');
-	await C96.waitForTimeout(14000);
+	await C96.waitForTimeout(34000); // §97 で採決窓が最大 3 周期（既定 24s）になるため確認も後続へ
 	const c96 = await st96(C96);
 	ck('wrongPwGuard96', !c96.a && !c96.metas, JSON.stringify(c96)); // 認証不成立・meta も受けない（cr 奪取不可）
 	await C96.close();
@@ -3142,11 +3142,86 @@ await K1.close();
 	const noVote96 = await D96.waitForFunction(() => {
 		const c = window.__IRAPP.activeCtx();
 		return !!c && !c.session.state.authed && [...document.querySelectorAll('button')].some(b => (b.textContent || '').trim() === '再試行');
-	}, null, { timeout: 40000, polling: 400 }).then(() => true).catch(() => false);
+	}, null, { timeout: 70000, polling: 400 }).then(() => true).catch(() => false);
 	const d96 = await st96(D96);
 	ck('emptyRoomNoProof96', noVote96 && !d96.a && !d96.metas, JSON.stringify({ noVote96, d96 }));
 	await D96.close();
 	await A96.close();
+}
+
+{ // v2.56 §97: 投票側が詰まっても遅延採決で参加できる（遅到した ok:true で認証）／採決窓は 3 周期へ延びる
+	const st97 = p => p.evaluate(() => {
+		const c = window.__IRAPP.activeCtx();
+		if (!c) return { noc: 1 };
+		return {
+			uid: c.session.uid,
+			a: !!c.session.state.authed,
+			ps: c.session.state.participants.map(x => x.uid),
+			cr: c.room.cr,
+			cg: c.room.cg,
+			wait: (() => {
+				const w = document.querySelector('.ir-authwait');
+				return !!w && !w.hidden;
+			})(),
+		};
+	});
+	const blk97 = (p, ms) => p.evaluate(n => { // await しない: ページのメインスレッドを n ms 詰まらせ、採決応答を遅到させる（§97 の条件を決定的にする）
+		const t0 = Date.now();
+		let x = 0;
+		while (Date.now() - t0 < n) x += Math.sqrt(Math.random() * 1e6);
+		window.__blkEnd = Date.now();
+		return x;
+	}, ms).catch(() => 0);
+	const N97 = 'R97' + Date.now().toString(36).toUpperCase(),
+		P97 = 'p97pw-12345';
+	const G97 = await mk('G97');
+	await G97.goto(BASE + '/img_room.html');
+	await G97.waitForSelector('button:has-text("参加")');
+	await G97.click('button:has-text("部屋作成")');
+	await G97.fill('input[name="ir-cn"]', N97);
+	await G97.fill('input[name="ir-cuid"]', 'U97A');
+	await G97.fill('input[name="ir-cpw"]', P97);
+	await G97.click('.ir-frm button:has-text("部屋作成")');
+	await G97.waitForFunction(() => window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 45000 });
+	const join97 = async (label, uid) => {
+		const q = await mk(label);
+		await q.goto(BASE + '/img_room.html');
+		await q.waitForSelector('button:has-text("参加")');
+		await q.click('button:has-text("参加")');
+		await q.fill('input[name="ir-nm"]', N97);
+		await q.fill('input[name="ir-uid"]', uid);
+		await q.fill('input[name="ir-pw"]', P97);
+		await q.click('.ir-frm button:has-text("ログイン")');
+		return q;
+	};
+	const H97 = await join97('H97', 'U97B');
+	ck('baseJoin97', await H97.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 45000 }).then(() => true).catch(() => false));
+	const g0 = await st97(G97);
+	// 在室者 2 名のメインスレッドを 22 秒詰まらせる（ok:true の O が REQ_TIMEOUT×2=16 秒を超えて届く状況。§96 で実測した失敗）
+	const blks = [blk97(G97, 22000), blk97(H97, 22000)];
+	const I97 = await join97('I97', 'U97C');
+	const late97 = await I97.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 60000, polling: 500 }).then(() => true).catch(() => false);
+	await Promise.all(blks);
+	const i1 = await st97(I97),
+		g1 = await st97(G97);
+	ck('lateVote97', late97 && i1.a, JSON.stringify({ late97, i1 })); // 遅到した採決で参加成立（従来は msg.auth.noMember）
+	ck('lateVoteNoCr97', g1.cr === g0.cr && g1.cg === g0.cg && g1.a, JSON.stringify({ g0, g1, i1 })); // 参加者が遅延採決で入っても在室者側の部屋設定は不変（cr 引き継ぎ＝再作成が起きていない） // 在室者側の部屋は不変（§96 の再作成が誤発動していない）
+	await I97.close(); // 採決窓の検査では応答できるタブを残さない（在室者は G97/H97 の 2 名だけにする）
+	// 採決窓は既定 3 周期（24 秒）。40 秒詰まらせると 18 秒時点ではまだ採決待ちで、以降に不成立となる
+	const blks2 = [blk97(G97, 40000), blk97(H97, 40000)];
+	const J97 = await join97('J97', 'U97D');
+	await J97.waitForTimeout(18000);
+	const mid97 = await st97(J97);
+	const fail97 = await J97.waitForFunction(() => {
+		const c = window.__IRAPP.activeCtx();
+		return !!c && !c.session.state.authed && [...document.querySelectorAll('button')].some(b => (b.textContent || '').trim() === '再試行');
+	}, null, { timeout: 40000, polling: 400 }).then(() => true).catch(() => false);
+	await Promise.all(blks2);
+	const j1 = await st97(J97);
+	ck('voteWindow97', !mid97.a && mid97.wait && fail97 && !j1.a, JSON.stringify({ mid97, fail97, j1 }));
+	await J97.close();
+	await H97.close();
+	await G97.close();
 }
 
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));

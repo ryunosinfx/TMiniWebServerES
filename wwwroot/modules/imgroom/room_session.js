@@ -50,7 +50,6 @@ export class RoomSession {
 		this._monthT = N;
 		this._monthNext = 0; // v2.39 §68: 次の月境界までの実ms（テスト/デバッグ可視）
 		this._wT = N; // REQ_TIMEOUT 採決タイマ（1 回だけ W 再送、§6.2）
-		this._rcT = N; // v2.55 §96: 空部屋の再作成判定タイマ（W 配信後の短観測）
 		this._bc = N;
 		this.ws = N;
 		this._origCache = new Map(); // origin 文字列 -> {ho,hor}（採決のオリジン検証キャッシュ）
@@ -419,26 +418,19 @@ export class RoomSession {
 			this._login = { anonce: an, need: new Set(need), got: new Set(), seed: s, salt: sl, mode: m, res, pwGiven: !!password };
 			this._sendW({ mode: m, salt: sl, anonce: an, ho, hor, at });
 			this._armVoteTimer();
-			this._armRecreate(); // v2.55 §96: 空部屋（採決 O を返せる者がいない）での参加を成立させる（§96 の安全条件つき）
 		});
 	}
 	// v2.55 §96: 最終参加者が退出した部屋へ別のログイン名で再参加すると、room.json の cr が旧名のままなので
 	// 作成者特権（§5.3/§6.2）も採決（§6.2）も成立せず、正しい pw でも永久に参加できない（メンバー 0 名では
-	// O を返す者がいない）。W を実際に配信したうえで REQ_TIMEOUT/2 の間 応答が無く roster も空なら
-	// 「在室者ゼロ」とみなし、pw 所持の証明（room.json の seed == 提示 pw からの再計算）を根拠に部屋を
-	// 再作成して認証する（cr=自 uid / cg=現在 → roomUpdate で C 再周知、以後の参加者はこの設定で採決できる）。
+	// O を返す者がいない）。採決窓（§97 で最大 3 周期）が 0 票で終わったら、pw 所持の証明
+	// （room.json の seed == 提示 pw からの再計算）を根拠に部屋を再作成して認証する
+	// （cr=自 uid / cg=現在 → roomUpdate で C 再周知、以後の参加者はこの設定で採決できる）。
 	// rid は部屋名由来のハッシュで pw を含まない（§8.4）ため、証明なき再作成は部屋名だけで cr を奪える→行わない。
-	// 在室者がいれば J 再告知か O がこの間に届くので、通常経路（§6.2 の採決）で決着させる。
-	_armRecreate() {
-		const to = Math.max(2000, Math.floor(((this.settings && this.settings.cfg && this.settings.cfg.REQ_TIMEOUT) || 8000) / 2));
-		this._rcT = setTimeout(() => {
-			this._rcT = N;
-			this._tryRecreate();
-		}, to);
-	}
-	_tryRecreate() {
-		const lg = this._login;
-		if (!lg || lg.recreating || lg.got.size || !lg.pwGiven || this._cDiff || this.room.conflict) return F;
+	// 票が 1 通でも届いた場合は在室者がいる証拠なので再作成しない（§6.2 の採決で決着させる）。
+	// 採決窓より前に判定しない理由: ログイン直後の自 roster は常に空なので、在室者がいて投票側が詰まって
+	// いるだけの部屋でも「0 名」と誤認し、cg が進んで他機が §6.9 の競合で強制ログアウトされる（§96 で実測）。
+	_recreateAuth(lg) {
+		if (lg.recreating || lg.got.size || !lg.pwGiven || this._cDiff || this.room.conflict) return F;
 		if (!this._pw || lg.seed !== this._pw) return F; // 証明不可（別 pw・別月の seed・未参加プロフィール）
 		if (this.room.cr === this.uid) return F; // 作成者特権で足りるケースは login 前半で処理済み
 		if (this._st.participants.some(x => x.uid !== this.uid)) return F; // 在室者あり＝採決で決着させる
@@ -457,25 +449,45 @@ export class RoomSession {
 	_sendW({ mode, salt, anonce, ho, hor, at }) {
 		this._wsSend(Protocol.mk('W', { uid: this.uid, mode, salt, anonce, ho, hor, at })); // 認証前に送出可は W（§8.2）
 	}
-	// §6.2 応答管理: REQ_TIMEOUT 以内に未応答なら W を 1 回再送。以後も未応答なら不 OK 扱い（再試行可）
-	_armVoteTimer() {
-		const to = (this.settings && this.settings.cfg && this.settings.cfg.REQ_TIMEOUT) || 8000;
+	// §6.2 応答管理: REQ_TIMEOUT 以内に未応答なら W を 1 回再送。§97 でさらに 1 回再送＋REQ_TIMEOUT×2 の
+	// 遅延採決窓を与え、それでも応答が無ければ不 OK 扱い（再試行可）。mult は周期倍率（既定 1）
+	_armVoteTimer(mult = 1) {
+		const to = ((this.settings && this.settings.cfg && this.settings.cfg.REQ_TIMEOUT) || 8000) * (mult || 1);
 		this._wT = setTimeout(() => {
 			this._wT = N;
 			const lg = this._login;
 			if (!lg) return;
 			if (!lg.sent2) {
 				lg.sent2 = T;
-				const w = { uid: this.uid, mode: lg.mode, salt: lg.salt, anonce: lg.anonce };
-				AuthChallenge.originHashes(location.origin, this._rounds())
-					.then(({ ho, hor }) => AuthChallenge.at({ ho, seed: lg.seed, hor, uid: this.uid, salt: lg.salt, anonce: lg.anonce }, this._rounds()).then(at => ({ ho, hor, at })))
-					.then(({ ho, hor, at }) => this._sendW({ ...w, ho, hor, at }))
-					.catch(e => ef(e, 'room_session.wResend'));
+				this._resendW(lg);
 				this._armVoteTimer();
 				return;
 			}
-			this._failLogin(lg.got.size ? 'msg.auth.fail' : 'msg.auth.noMember'); // 未応答メンバーを不 OK 扱い（§6.2）。応答 0 名=既存メンバー不在
+			if (!lg.late) {
+				// v2.55 §97: 採決の遅到着を救済する。投票側タブが重い（転送・デコード・PBKDF2・CPU）と
+				// ok:true の O が REQ_TIMEOUT×2 を超えて届く（実測: 投票側が 22 秒詰まると O は 22 秒後着で、
+				// 従来はここで msg.auth.noMember となり再試行を強いられる）。W をもう 1 回配信（詰まり解消直後に
+				// 処理される）して REQ_TIMEOUT×2 の遅延採決窓を与える。NOK（ok=false）は従来どおり即不 OK（§6.2）
+				lg.late = T;
+				this._resendW(lg);
+				this._armVoteTimer(2);
+				return;
+			}
+			this._endVote(lg); // 未応答メンバーを不 OK 扱い（§6.2）。応答 0 名=既存メンバー不在（§96 の再作成判定は _endVote 側）
 		}, to);
+	}
+	_resendW(lg) {
+		const w = { uid: this.uid, mode: lg.mode, salt: lg.salt, anonce: lg.anonce };
+		AuthChallenge.originHashes(location.origin, this._rounds())
+			.then(({ ho, hor }) => AuthChallenge.at({ ho, seed: lg.seed, hor, uid: this.uid, salt: lg.salt, anonce: lg.anonce }, this._rounds()).then(at => ({ ho, hor, at })))
+			.then(({ ho, hor, at }) => this._sendW({ ...w, ho, hor, at }))
+			.catch(e => ef(e, 'room_session.wResend'));
+	}
+	// v2.55 §97: 採決窓の終了処理。0 票で §96 の条件（pw 証明・競合なし・roster 空）を満たすなら
+	// 空部屋の再作成として認証を成立させ、それ以外は従来どおり不 OK（§6.2）
+	_endVote(lg) {
+		if (!lg.got.size && this._recreateAuth(lg)) return;
+		this._failLogin(lg.got.size ? 'msg.auth.fail' : 'msg.auth.noMember');
 	}
 	_onVoteO(o, from) {
 		const lg = this._login;
@@ -501,10 +513,6 @@ export class RoomSession {
 		if (this._wT) {
 			clearTimeout(this._wT);
 			this._wT = N;
-		}
-		if (this._rcT) {
-			clearTimeout(this._rcT); // v2.55 §96: 採決が決着（または不 OK）したら再作成判定も取り消す
-			this._rcT = N;
 		}
 		const lg = this._login;
 		this._login = N;
@@ -692,10 +700,6 @@ export class RoomSession {
 		if (this._wT) {
 			clearTimeout(this._wT);
 			this._wT = N;
-		}
-		if (this._rcT) {
-			clearTimeout(this._rcT); // v2.55 §96: 退室/切断で再作成判定も取り消す
-			this._rcT = N;
 		}
 		if (this._monthT) {
 			clearTimeout(this._monthT);
