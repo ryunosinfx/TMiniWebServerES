@@ -308,6 +308,10 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// §102 v2.61: §6.9 の競合記録（room.json の conflict:true）は平文パスワード入力による認証成功（pwProven /
+// _login.pwGiven）でのみ解除。保管 seed だけの rejoin/_reauth/tryResume/login({seed}) は解除しない。
+// 解除と同時に再作成後の cr/cg を採用（_cPend 記録 + _pwLogin セッションの C 採用）。leave() で _cPend/_pwLogin を捨てる。
+// 0 票再作成認証（§96）は conflict 中のまま禁止。検査: img-spec §102（pwLoginClears102 ほか 7）。
 // §101 v2.60: 節内スロットの行窓化（CalView.rewindow / needWin / _rowGeo）。帯外の行は .cal-rsp spacer で
 // 代替し、節高さ（VirtList の secPx）とページ総スクロール距離は変えない。窓化は「帯外に 4 行以上残る」
 // 節と節ごと帯外の場合のみ。行幾何は実測（CSS 68px。secPx 導出値 72px で組むと項目がずれる）。

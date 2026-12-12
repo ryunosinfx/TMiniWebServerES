@@ -3599,6 +3599,104 @@ await K1.close();
 	await A100.close();
 }
 
+{ // v2.61 §102: 競合記録（room.json の conflict:true）は平文パスワードの証明ログインでのみ解除し、以後は通常の参加として扱う
+	// 実経路で競合を作る: A が作成した部屋へ、別 OPFS（別コンテキスト）の B が同一部屋名で部屋を作り直す
+	// → A は §6.9 で conflict 保存 + 強制ログアウト。以後 A は「参加」できず、但し書きが出る。
+	const N102 = 'C102' + Date.now().toString(36).slice(-6),
+		A102 = await mk('A102'),
+		B102 = await mk('B102'),
+		cr102 = async (p, uid) => {
+			await p.goto(BASE + '/img_room.html');
+			await p.waitForSelector('button:has-text("参加")');
+			await p.click('button:has-text("部屋作成")');
+			await p.fill('input[name="ir-cn"]', N102);
+			await p.fill('input[name="ir-cuid"]', uid);
+			await p.fill('input[name="ir-cpw"]', PW);
+			await p.click('.ir-frm button:has-text("部屋作成")');
+			await p.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state?.authed, null, { timeout: 90000, polling: 500 });
+			return p.evaluate(() => {
+				const c = window.__IRAPP.activeCtx();
+				window.__S102 = c.session; // 強制ログアウト後も競合状態を読むため
+				return { rid: c.rid, nb: c.nb, cr: c.session.room.cr };
+			});
+		};
+	const i102 = await cr102(A102, 'U102A'),
+		j102 = await cr102(B102, 'U102B');
+	ck('sameRid102', i102.rid === j102.rid && j102.cr === 'U102B', { i: i102.rid, j: j102.cr }); // 前提: 同一 rid で再作成された
+	ck('conflictMade102', await A102.waitForFunction(() => window.__S102.room.conflict === true, null, { timeout: 45000, polling: 400 }).then(() => A102.evaluate(() => window.__S102.room.conflict === true && !window.__S102.state.authed), () => false), { rid: i102.rid }); // ① 実測経路で競合記録 + 強制ログアウト
+	const card102 = await A102.evaluate(async rid => {
+		await window.__IRAPP.home();
+		const list = await window.__IRAPP.roomList(),
+			it = list.find(x => x.rid === rid);
+		return {
+			listed: !!it,
+			conflict: it ? it.room.conflict === true : false,
+			note: [...document.querySelectorAll('.ir-crd')].some(c => c.textContent.includes(rid) && /再作成済み/.test(c.textContent)),
+		};
+	}, i102.rid);
+	ck('conflictPersist102', card102.listed && card102.conflict && card102.note, card102); // ② room.json に永続・カードに但し書き
+	// ③ 自動再参加と「seed だけ」のログイン（＝パスワード入力なし）では解除しない
+	const neg102 = await A102.evaluate(async rid => {
+		const app = window.__IRAPP,
+			list = await app.roomList(),
+			it = list.find(x => x.rid === rid),
+			ctx = await app.openRoom({ rid, nb: it.room.nm, room: it.room, uid: 'U102A', mode: 'normal' }),
+			s = ctx.session,
+			rejoin = await s.rejoin(),
+			rejoinConflict = !!s.room.conflict,
+			okSeed = await s.login({ seed: it.room.pw, salt: it.room.pwSalt, mode: 'normal', uid: 'U102A' });
+		return { rejoin: rejoin === false, rejoinConflict, okSeed: !!okSeed, seedAuthed: !!s.state.authed, seedConflict: !!s.room.conflict };
+	}, i102.rid);
+	ck('seedNoClear102', neg102.rejoin && neg102.rejoinConflict && neg102.okSeed && neg102.seedConflict, neg102);
+	// ④ 平文パスワードを入力して採決 OK（＝ID・ユーザー名・パスワードが一致）なら通常のログインとして競合を解除
+	const pos102 = await A102.evaluate(async ([rid, pw]) => {
+		const app = window.__IRAPP,
+			s = app.rooms.get(rid).session,
+			ok = await s.login({ password: pw, mode: 'normal', uid: 'U102A' });
+		// 新作成者はこちらの J を受けて C を再周知するので、その時点で cr/cg 採用が確定する
+		// （再周知待ち。Firefox では遅いので最大 20 秒、採用済み・競合なしの状態まで待つ）
+		for (let i = 0; i < 40 && (s.room.cr === 'U102A' || !!s.room.conflict); i++) await new Promise(r => setTimeout(r, 500));
+		await s._loadRoom();
+		const it = (await app.roomList()).find(x => x.rid === rid);
+		return {
+			ok: !!ok,
+			authed: !!s.state.authed,
+			conflict: !!s.room.conflict,
+			savedConflict: it ? !!it.room.conflict : null,
+			cr: s.room.cr,
+		};
+	}, [i102.rid, PW]);
+	ck('pwLoginClears102', pos102.ok && pos102.authed && !pos102.conflict, pos102); // ⑤ pw 入力ログインで解除（滞在できる）
+	ck('pwLoginAdopt102', pos102.savedConflict === false && pos102.cr === 'U102B', pos102); // ⑥ room.json からも消え、新作成者の設定を採用
+	// ⑦ 以後は通常の自動参加（セッション権を移したページで「参加」→ パスワード入力なしで認証済み）
+	const C102 = await A102.context().newPage(); // 同一コンテキスト（同一 OPFS/状態）の後発ページ
+	C102.on('pageerror', e => errors.push(`[C102] ${e}`));
+	C102.on('console', m => {
+		if (m.type() === 'error') errors.push(`[C102] console ${m.text().slice(0, 160)}`);
+	});
+	await A102.close(); // §9.12: セッション権（StoreTX）を後発ページへ移す
+	await C102.goto(BASE + '/img_room.html');
+	await C102.waitForSelector('button:has-text("参加")');
+	await C102.waitForTimeout(1800);
+	const auto102 = await C102.evaluate(rid => {
+		const card = [...document.querySelectorAll('.ir-crd')].find(c => c.textContent.includes(rid)),
+			jb = card ? [...card.querySelectorAll('button')].find(b => b.textContent.trim() === '参加') : null;
+		if (jb) jb.click();
+		return new Promise(res => setTimeout(() => {
+			const c = window.__IRAPP.activeCtx();
+			res({
+				clicked: !!jb,
+				authed: !!(c && c.session.state.authed),
+				conflict: !!(c && c.session.room.conflict),
+				pwForm: !!document.querySelector('.ir-frm input[name="ir-pw"]'),
+			});
+		}, 9000));
+	}, i102.rid);
+	ck('autoJoinRestored102', auto102.clicked && auto102.authed && !auto102.conflict && !auto102.pwForm, auto102);
+	await C102.close();
+	await B102.close();
+}
+
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));
 const bad = errors.length || Object.values(checks).some(v => !v);
 console.log(bad ? 'SPEC INCOMPLETE' : 'SPEC OK');

@@ -4,6 +4,8 @@
 // 　オーナー: WS 接続・フレーム実送信・room.json/history.json 書込・採決・参加者表更新の担当。
 // 　ミラータブ: WS を開かず BC `imgroom.session.<rid>` の状態スナップショットで state/イベントを再現。
 // 　操作（sendFrame/login/leave）は BC 経由でオーナーへ委譲。ロック引き取りで takeover→同一 uid 自動再参加（§9.12）。
+// v2.61 §102: §6.9 の競合記録（room.json の conflict:true）は、平文パスワードを入力して採決 OK（＝現在の部屋
+// 設定の seed と一致）した場合に限り解除する。保管 seed のみの自動再参加は解除の根拠にしない。
 import { Y, ef, T, F, N } from '../../Y.js';
 import { OPFS } from '../../OPFS.js';
 import { WSClient } from '../ws_client.js';
@@ -41,6 +43,8 @@ export class RoomSession {
 		this._releasing = F; // 自発の StoreTX.release は AbortError を無視する
 		this._owner = F;
 		this._ownerP = N; // オーナー就任解決 {res}（login 前の待ち合わせ）
+		this._cPend = N; // v2.61 §102: 受理した再作成後設定（cr/cg）。pw 証明ログイン時にのみ採用する
+		this._pwLogin = F; // v2.61 §102: pw 証明で競合を解除したセッション（以後の競合 C は強制ログアウトでなく採用）
 		this._loggedOut = F; // プロファイル全体ログアウト標識（takeover 時の自動再参加を抑止、§9.12）
 		this._cDiff = F; // 自記録と cr/pw の異なる C を受理済み（§6.9 の競合判定材料）
 		this._lastFail = N;
@@ -383,7 +387,8 @@ export class RoomSession {
 			if (this.ws || this._st.online) return this._fail('msg.auth.fail'); // ログイン中の別 uid はログアウト後（§9.12）
 			this.uid = uid;
 		}
-		const m = MODES.includes(mode) ? mode : this.mode;
+		const m = MODES.includes(mode) ? mode : this.mode,
+			pwProven = !!password; // v2.61 §102: 平文パスワードを入力した経路（§6.9 競合解除の条件）
 		await this._loadRoom();
 		if (m === 'server' && this.room.srvOn !== T && this.room.srvOn !== true) return this._fail('msg.auth.srvDisabled'); // §6.8（room.json ロード後の実効設定で判定）
 		// seed の決定優先度: 引数 seed > 平文 password からの再計算 > room.json 保管値（再参加、§6.2/§6.7）
@@ -405,7 +410,7 @@ export class RoomSession {
 			this._pwSalt = sl;
 			await this._startWs(); // 作成者も ws 参加が必須（C/J/M の broadcast 経路。§8.3/§6.2）
 			if (!this._st.online) return this._fail('msg.offline');
-			return this._authOk(s, sl, m);
+			return this._authOk(s, sl, m, pwProven); // v2.61 §102: 作成者特権でも平文パスワードの一致を根拠にする
 		}
 		await this._startWs();
 		if (!this._st.online) return this._fail('msg.offline');
@@ -443,7 +448,7 @@ export class RoomSession {
 			clearTimeout(this._wT);
 			this._wT = N;
 		}
-		this._authOk(lg.seed, lg.salt, lg.mode).then(r => lg.res(r), () => lg.res(F));
+		this._authOk(lg.seed, lg.salt, lg.mode, lg.pwGiven).then(r => lg.res(r), () => lg.res(F));
 		return T;
 	}
 	_sendW({ mode, salt, anonce, ho, hor, at }) {
@@ -506,7 +511,7 @@ export class RoomSession {
 			}
 			const ok = lg;
 			this._login = N;
-			this._authOk(ok.seed, ok.salt, ok.mode).then(r => ok.res(r), () => ok.res(F));
+			this._authOk(ok.seed, ok.salt, ok.mode, ok.pwGiven).then(r => ok.res(r), () => ok.res(F)); // v2.61 §102: pwGiven が平文証明
 		}
 	}
 	_failLogin(reason) {
@@ -531,7 +536,23 @@ export class RoomSession {
 		return F;
 	}
 	// 採決全 OK → authOk: J broadcast + room.json 更新（pw=seed/pwSalt=salt、§6.7 更新保存）+ roomLogin 保存（§9.12）
-	async _authOk(seed, salt, mode) {
+	async _authOk(seed, salt, mode, pwProven) {
+		// v2.61 §102: 競合記録の解除は「平文パスワードの提示 + 成立」のみ。§6.9 の趣旨は pw を持たない
+		// 旧参加者の自動再参加防止で、pw 証明済みまで自動再参加不可のままにする意味はない。下の _saveRoom
+		// は room.conflict が true の時だけ room.json へ conflict:true を書くので、ここで消せば保存されない。
+		// 併せて、受理していた再作成後設定（新作成者 cr/cg）を採用する。旧 cr を残すと新作成者が C を再周知
+		// するたびに §6.9 で弾かれ、パスワードを入力し直しても滞在できない（cg が進むので無限に強制ログアウト）。
+		let adoptedCr = F;
+		if (pwProven && (this.room.conflict || this._cPend)) {
+			this.room.conflict = F;
+			if (this._cPend && this._cPend.cr && this._cPend.cr !== this.room.cr) {
+				this.room.cr = this._cPend.cr;
+				if ((this._cPend.cg || 0) > (this.room.cg || 0)) this.room.cg = this._cPend.cg;
+				adoptedCr = T;
+			}
+			this._cPend = N;
+			this._pwLogin = T; // v2.61 §102: 競合を pw 証明で解除したセッションは後続の競合 C も採用する（キックを繰り返さない）
+		}
 		this._pw = seed;
 		this._pwSalt = /^\d{8}$/.test(salt) ? AuthChallenge.saltNormal() : salt; // 保管 pw の seed 塩は常に月塩（server 日付塩は採決のみ）
 		this.mode = mode;
@@ -555,6 +576,7 @@ export class RoomSession {
 			this._reCreate = F;
 			this._emit('roomUpdate', { cr: this.room.cr, cg: this.room.cg, nm: this.room.nm, pw: this.room.pw, pwSalt: this.room.pwSalt, srvOn: !!this.room.srvOn, xorig: !!this.room.xorig, oa: this.room.oa || [], mx: +this.room.mx || 0 });
 		}
+		if (adoptedCr) this._emit('roomUpdate', this.room); // v2.61 §102: 採用した新設定（cr/cg）を ctx.room / ゾーン描画へ反映
 		this._emit('authOk', N);
 		this._snap();
 		return T;
@@ -618,6 +640,8 @@ export class RoomSession {
 			this._bcPost({ t: 'leave' }); // オーナーに委譲。ローカルも下で未接続化
 		}
 		this._loggedOut = T;
+		this._cPend = N;
+		this._pwLogin = F; // v2.61 §102: ログアウトで未採用の設定と平文証明状態は捨てる（以後の seed だけ再参加で採用しない）
 		this._loginCancel();
 		if (this.settings) {
 			try {
@@ -923,14 +947,26 @@ export class RoomSession {
 			this._emit('cr', { cr: p.cr });
 		} else if (!sameCr) {
 			this._cDiff = T;
-			if (this._st.authed) {
-				// §6.9 参加中の再作成検知: cr 異なる C → 強制ログアウト+conflict 保存（自動再参加禁止）
+			this._cPend = { cr: p.cr, cg: +p.cg || 0 }; // v2.61 §102: pw 証明ログイン時に採用する再作成後設定（在室中も記録）
+			if (!this._st.authed) {
+				// 未ログイン側: 設定は採用しない（後発側は再登録要）。login 失敗時に _cDiff で conflict 判定
+				// （v2.61 §102 でも pw 証明ログイン時に cr/cg を採用するだけで、pw/srvOn 等は採用しない）
+				return;
+			} else if (this._pwLogin) {
+				// v2.61 §102: 平文パスワードで認証したセッションには新作成者の設定を受け入れる。旧 cr を残すと
+				// 新作成者が C を再周知するたびに §6.9 で強制ログアウトされ、パスワードを入力し直しても滞在できない
+				// （cg が常に新作成者側で進むためキックが無限に続く）。cr/cg を差し替えた後は通常の §8.3 採用経路へ。
+				this.room.cr = p.cr;
+				if ((+p.cg || 0) > (this.room.cg || 0)) this.room.cg = +p.cg || this.room.cg;
+				this.room.conflict = F;
+				this._saveRoom(this._pw, this._pwSalt).catch(e => ef(e, 'room_session.pwLoginAdopt.' + this.rid));
+			} else {
+				// §6.9 参加中の再作成検知（保管 seed のみの自動再参加など、pw 証明なし）: 強制ログアウト+conflict 保存
 				this._markConflict();
 				this._emit('conflict', { type: 'recreated', by: p.cr, cg: p.cg });
 				this.leave('conflict');
+				return;
 			}
-			// 未ログイン側: 設定は採用しない（後発側は再登録要）。login 失敗時に _cDiff で conflict 判定
-			return;
 		}
 		if (p.pw && p.pw !== this._pw) {
 			// §8.3 再発行の伝搬: seedSaltedHash 更新。C に salt 欄がないため現在 UTC 月の salt で有効化（逸脱報告）
