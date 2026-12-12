@@ -6,6 +6,10 @@
 // 　操作（sendFrame/login/leave）は BC 経由でオーナーへ委譲。ロック引き取りで takeover→同一 uid 自動再参加（§9.12）。
 // v2.61 §102: §6.9 の競合記録（room.json の conflict:true）は、平文パスワードを入力して採決 OK（＝現在の部屋
 // 設定の seed と一致）した場合に限り解除する。保管 seed のみの自動再参加は解除の根拠にしない。
+// v2.62 §103: 作成者（room.cr）の宣言を強化した。(B) 作成者特権 room.json の cr==自 uid は自己申告なので、
+// 発動前に CR_PROBE_MS の在室確認（W 配信）を行い、在室者が応答すれば採決で決着させる（部屋名だけの
+// takeover で在室者が弾かれるのを止める）。(A) cr を変える C は seed 知識証明 crat（§50 の del と並ぶ根拠）が
+// あの時だけ採用候補になり、証明なき宣言は room.json の cr を書き換えない。(C) crChange でアプリ側に通知。
 import { Y, ef, T, F, N } from '../../Y.js';
 import { OPFS } from '../../OPFS.js';
 import { WSClient } from '../ws_client.js';
@@ -45,6 +49,9 @@ export class RoomSession {
 		this._ownerP = N; // オーナー就任解決 {res}（login 前の待ち合わせ）
 		this._cPend = N; // v2.61 §102: 受理した再作成後設定（cr/cg）。pw 証明ログイン時にのみ採用する
 		this._pwLogin = F; // v2.61 §102: pw 証明で競合を解除したセッション（以後の競合 C は強制ログアウトでなく採用）
+		this._sentCr = N; // v2.62 §103: seed 証明を算出済みの C の cr / cg と証明値（再計算を省き、再周知でも必ず同封する）
+		this._sentCg = 0;
+		this._sentAt = N;
 		this._loggedOut = F; // プロファイル全体ログアウト標識（takeover 時の自動再参加を抑止、§9.12）
 		this._cDiff = F; // 自記録と cr/pw の異なる C を受理済み（§6.9 の競合判定材料）
 		this._lastFail = N;
@@ -406,7 +413,11 @@ export class RoomSession {
 		this._mode = m;
 		// 作成者の初回参加は採決不要（§5.3 作成処理で設定確立、§6.2 注記）: room.json の cr==自 uid かつ既存メンバー 0
 		// （保管 pw をまだ読んでいない作成直後でも確立できるよう _pw 未読は許容。cr==uid が作成者特権の根拠、§6.2）
-		if (!this._st.participants.filter(x => x.uid !== this.uid).length && this.room.cr === this.uid && (!this._pw || s === this._pw)) {
+		// v2.62 §103: cr==uid は自 room.json の自己申告にすぎない（§6.9 の再作成・§96 の 0 票再作成で誰でも書ける）。
+		// 在室者がいる部屋で即座に通すと cg が進んで在室者を §6.9 で弾き、作成者を乗っ取れる（部屋名を知るだけ
+		// の第三者の takeover）。特権は CR_PROBE_MS の在室確認（W 配信）後にだけ発動させ、応答があれば採決に委ねる。
+		const cc = !this._st.participants.filter(x => x.uid !== this.uid).length && this.room.cr === this.uid && (!this._pw || s === this._pw);
+		if (cc && !(this._crProbeMs() > 0)) { // CR_PROBE_MS=0 で従来動作（発動前特権）に戻す
 			this._pwSalt = sl;
 			await this._startWs(); // 作成者も ws 参加が必須（C/J/M の broadcast 経路。§8.3/§6.2）
 			if (!this._st.online) return this._fail('msg.offline');
@@ -420,10 +431,33 @@ export class RoomSession {
 			an = AuthChallenge.newAnonce(),
 			at = await AuthChallenge.at({ ho, seed: s, hor, uid: this.uid, salt: sl, anonce: an }, this._rounds());
 		return new Promise(res => {
-			this._login = { anonce: an, need: new Set(need), got: new Set(), seed: s, salt: sl, mode: m, res, pwGiven: !!password };
+			this._login = { anonce: an, need: new Set(need), got: new Set(), seed: s, salt: sl, mode: m, res, pwGiven: !!password, cc };
 			this._sendW({ mode: m, salt: sl, anonce: an, ho, hor, at });
-			this._armVoteTimer();
+			if (cc) this._armProbe(); // v2.62 §103: 作成者特権は在室確認の後で発動
+			else this._armVoteTimer();
 		});
+	}
+	// v2.62 §103: 設定 CR_PROBE_MS の読み出し（session は cfg を直接持たないので settings 経由。既定 2500ms、0 で無効）
+	_crProbeMs() {
+		const c = this.settings && this.settings.cfg,
+			v = c && typeof c.CR_PROBE_MS === 'number' ? c.CR_PROBE_MS : 2500;
+		return v > 0 ? v : 0;
+	}
+	// v2.62 §103: 作成者特権の在室確認窓。CR_PROBE_MS 以内に他メンバーの採決応答（O）や J が届いたら
+	// 通常の採決窓へ切り替え（在室者は拒否権を持つ＝別 seed の takeover 宣言は NOK で不成立）、
+	// 無応答なら本当に空部屋なので特権を成立させる（§6.9 の作成者端末消失復帰はここを通る）。
+	_armProbe() {
+		this._wT = setTimeout(() => {
+			this._wT = N;
+			const lg = this._login;
+			if (!lg || lg !== this._login || !lg.cc) return;
+			if (lg.got.size || this._st.participants.some(x => x.uid !== this.uid)) {
+				this._armVoteTimer(); // 在室者あり: 採決で決着させる（§6.2）
+				return;
+			}
+			this._login = N; // _pw / _pwSalt は _authOk が設定する（§6.2 の正規化込み）
+			this._authOk(lg.seed, lg.salt, lg.mode, lg.pwGiven).then(r => lg.res(r), () => lg.res(F));
+		}, this._crProbeMs());
 	}
 	// v2.55 §96: 最終参加者が退出した部屋へ別のログイン名で再参加すると、room.json の cr が旧名のままなので
 	// 作成者特権（§5.3/§6.2）も採決（§6.2）も成立せず、正しい pw でも永久に参加できない（メンバー 0 名では
@@ -911,14 +945,52 @@ export class RoomSession {
 		return e;
 	}
 	// C 自前送出（作成者。J 新規検知時の再配信。cg は現値のまま=受信側の採用条件を満たせば十分）
-	_sendC() {
-		this.sendFrame(Protocol.mk('C', {
+	async _sendC() {
+		const o = {
 			rid: this.rid, uid: this.uid, cr: this.room.cr, cg: this.room.cg || 0,
 			pw: this._pw, pwSalt: this._pwSalt,
 			srvOn: this.room.srvOn === T || this.room.srvOn === true,
 			xorig: this.room.xorig === T || this.room.xorig === true,
 			oa: this.room.oa || [], mx: +this.room.mx || 0,
-		}));
+		};
+		const at = await this.crAttest(o.cr, o.cg); // v2.62 §103: cr を新しく宣言する C には seed 証明を同封
+		if (at) Object.assign(o, at);
+		this.sendFrame(Protocol.mk('C', o));
+	}
+	// ---- v2.62 §103: cr 宣言の seed 知識証明（C に同封。§50 の del と並ぶ「cr を変える根拠」）----
+	// 現 seed（_pw か room.json の pw）を知る者だけが計算できる、AuthChallenge.at と同一構成の値。
+	// anonce は 'cr:<rid>:<cr>:<cg>'（cg が違えば証明も変わり使い回せない）。検証側は自らが受理済みの seed で
+	// 再計算して一致を見る＝部屋名だけでは作れない（§96 の安全条件と同じ根拠）。
+	async crAttest(cr, cg) {
+		const seed = this._pw || (this.room && this.room.pw);
+		if (!seed || !cr || !(cg > 0)) return N;
+		if (this._sentCr === cr && this._sentCg === cg) return this._sentAt || N; // 同一宣言（cr/cg）は計算済みの証明を再利用して必ず同封する
+		try {
+			const { ho, hor } = await this._origH(location.origin),
+				an = 'cr:' + this.rid + ':' + cr + ':' + cg,
+				salt = this._pwSalt || (this.room && this.room.pwSalt) || AuthChallenge.saltNormal(),
+				crat = await AuthChallenge.at({ ho, seed, hor, uid: cr, salt, anonce: an }, this._rounds());
+			this._sentCr = cr;
+			this._sentCg = cg;
+			this._sentAt = { ho, hor, anonce: an, cratSalt: salt, crat };
+			return this._sentAt;
+		} catch (e) {
+			ef(e, 'room_session.crAttest.' + this.rid);
+			return N;
+		}
+	}
+	async _verifyCrat(p) {
+		const seed = this._pw || (this.room && this.room.pw);
+		if (!seed || !p.crat || !p.ho || !p.hor || !p.anonce) return F;
+		if (p.anonce !== 'cr:' + this.rid + ':' + (p.cr || '') + ':' + p.cg) return F; // cg 由来でなければ不可
+		try {
+			const salt = p.cratSalt || (this.room && this.room.pwSalt) || this._pwSalt || AuthChallenge.saltNormal(),
+				want = await AuthChallenge.at({ ho: p.ho, seed, hor: p.hor, uid: p.cr, salt, anonce: p.anonce }, this._rounds());
+			return !!want && want === p.crat;
+		} catch (e) {
+			ef(e, 'room_session.verifyCrat.' + this.rid);
+			return F;
+		}
 	}
 	// ---- C: 部屋設定通知（§8.3 整合 / §6.6 xorig / §6.8 srvOn / §6.9 再作成競合）----
 	// v2.23 §50: 移譲証明検証 — クレーム公開鍵で 'dlg:rid:新uid' 署名を確認（鍵を持つ者しか移譲を宣言できない）
@@ -947,12 +1019,16 @@ export class RoomSession {
 			this._emit('cr', { cr: p.cr });
 		} else if (!sameCr) {
 			this._cDiff = T;
-			this._cPend = { cr: p.cr, cg: +p.cg || 0 }; // v2.61 §102: pw 証明ログイン時に採用する再作成後設定（在室中も記録）
+			// v2.62 §103: cr を変える宣言は seed 知識証明（crat）がなければ採用候補にしない。§102 の自動採用も
+			// 発動しないので、部屋名だけで作り直した第三者の C はこちらの room.json の cr を書き換えられない。
+			const proven = self || await this._verifyCrat(p); // 自己配信の反映（adoptConfig）は証明不要
+			if (proven) this._cPend = { cr: p.cr, cg: +p.cg || 0 }; // v2.61 §102: pw 証明ログイン時に採用する再作成後設定（在室中も記録）
+			this._emit('crChange', { from: this.room.cr, to: p.cr, cg: +p.cg || 0, proven }); // §103: 交代の可視化（C 側で表示）
 			if (!this._st.authed) {
 				// 未ログイン側: 設定は採用しない（後発側は再登録要）。login 失敗時に _cDiff で conflict 判定
 				// （v2.61 §102 でも pw 証明ログイン時に cr/cg を採用するだけで、pw/srvOn 等は採用しない）
 				return;
-			} else if (this._pwLogin) {
+			} else if (this._pwLogin && proven) {
 				// v2.61 §102: 平文パスワードで認証したセッションには新作成者の設定を受け入れる。旧 cr を残すと
 				// 新作成者が C を再周知するたびに §6.9 で強制ログアウトされ、パスワードを入力し直しても滞在できない
 				// （cg が常に新作成者側で進むためキックが無限に続く）。cr/cg を差し替えた後は通常の §8.3 採用経路へ。
@@ -960,6 +1036,11 @@ export class RoomSession {
 				if ((+p.cg || 0) > (this.room.cg || 0)) this.room.cg = +p.cg || this.room.cg;
 				this.room.conflict = F;
 				this._saveRoom(this._pw, this._pwSalt).catch(e => ef(e, 'room_session.pwLoginAdopt.' + this.rid));
+			} else if (this._login && this._login.pwGiven && proven) {
+				// v2.62 §103: 平文パスワードを提示したログインの送信中に競合 C を受けた場合。ここで退場させると
+				// ログイン自体が中断され、§102 の pw 証明による収束が成立しない（再作成直後の再ログインが常に
+				// 失敗していた）。競合記録を残して採用は _authOk（pw 証明が確定した時点。§102）に委ねる。
+				this._markConflict();
 			} else {
 				// §6.9 参加中の再作成検知（保管 seed のみの自動再参加など、pw 証明なし）: 強制ログアウト+conflict 保存
 				this._markConflict();

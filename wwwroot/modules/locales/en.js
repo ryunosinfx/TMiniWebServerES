@@ -32,6 +32,8 @@ export default {
 	'msg.creator.otherAdmin': 'Another admin seems to have recreated this room',
 	'msg.room.recreated': 'Room settings were recreated. Re-authentication required',
 	'msg.conflict.blocked': 'Auto rejoin blocked: the room was recreated',
+	'msg.cr.proven': 'The room creator changed (verified with the room password)',
+	'msg.cr.unproven': 'A different creator claim was detected. It could not be verified with this room\'s password, so its settings were not adopted',
 	'msg.month.expire': 'Reached the UTC month boundary. Log in again with your password',
 	'msg.offline': 'Offline mode',
 	'msg.fetch.progress': 'Fetching {n}/{m}',

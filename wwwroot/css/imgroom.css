@@ -1063,6 +1063,7 @@ input[type="file"]:active::file-selector-button {
 .ir-hdc { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
 .ir-tabt { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; min-width: 0; }
 .ir-tabcr { font-size: .72em; color: #8a94a6; font-weight: 400; white-space: nowrap; }
+.ir-tabcr.bad { color: #e08585; font-weight: 600; } /* v2.62 §103: 証明できない作成者交代の明示 */
 .ir-ptm { display: none; margin-left: 5px; padding: 1px 6px; border-radius: 4px; background: #33507e; color: #cfe3ff; font-size: .82em; white-space: nowrap; }
 .ir-pbadge.showt .ir-ptm { display: inline-block; }
 .ir-keyrow { flex-wrap: wrap; align-items: center; gap: 8px; }

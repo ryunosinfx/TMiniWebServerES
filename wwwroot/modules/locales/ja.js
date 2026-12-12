@@ -32,6 +32,8 @@ export default {
 	'msg.creator.otherAdmin': '別の管理者が部屋を立ち上げているようです', // §12 部屋再作成後の旧参加者
 	'msg.room.recreated': '部屋設定が再作成されました。再認証が必要です', // §12 セッション中の cr 不一致
 	'msg.conflict.blocked': '部屋が再作成済みのため自動再参加できません', // §12 room.json conflict
+	'msg.cr.proven': '作成者が変更されました（この部屋のパスワードで検証済み）', // §103 cr 交代（seed 証明あり）
+	'msg.cr.unproven': '別の作成者宣言を検知しました。この部屋のパスワードで検証できないため設定は採用していません', // §103 証明なき cr 宣言
 	'msg.month.expire': 'UTC 月境界に達しました。パスワード再入力で再ログインしてください', // §12 / §6.7
 	'msg.offline': 'オフラインモードです', // §9.7 WS 切断
 	'msg.fetch.progress': '取得中 {n}/{m}',

@@ -475,6 +475,7 @@ export class RoomApp {
 			const b = Vw.btn(this.tabsEl, { class: 'ir-tab' + (on ? ' on' : '') });
 			const tw = Vw.add(b, 'span', { class: 'ir-tabt' });
 			Vw.add(tw, 'span').textContent = ctx.title;
+			if (ctx._crNote) Vw.add(tw, 'span', { class: 'ir-tabcr' + (ctx._crNote.bad ? ' bad' : '') }).textContent = ctx._crNote.txt; // v2.62 §103: 交代の出所（未確認は明示）
 			if (ctx.room.cr) Vw.add(tw, 'span', { class: 'ir-tabcr' }).textContent = I18N.t('lbl.cr') + ' ' + ctx.room.cr; // v2.34 §61
 			const st = ctx.session.state || {};
 			Badge(b, st.online ? 'ir-bdgon' : 'ir-bdgoff', st.online ? 'ON' : 'OFF');
@@ -1683,6 +1684,18 @@ export class RoomApp {
 			this.paintCr(ctx);
 			this.renderRoom(rid);
 			Toast(t('msg.key.crchanged'));
+		});
+		ctx.session.on('crChange', pl => { // v2.62 §103: 作成者交代の可視化（証明なしの宣言は採用していない）
+			const who = (pl && pl.to) || '';
+			if (pl && pl.proven) {
+				ctx._crNote = { txt: t('msg.cr.proven') + ' ' + who, at: Date.now() };
+				Toast(t('msg.cr.proven') + ' ' + who);
+			} else {
+				// 未確認の宣言は採用していないので、uid を文末に足して読みにくくしない（履歴の uid は部屋タブ横の cr 表記で確認できる）
+				ctx._crNote = { txt: t('msg.cr.unproven'), at: Date.now(), bad: true, by: who, cg: pl && pl.cg };
+				Toast(t('msg.cr.unproven'));
+			}
+			this.renderTabs();
 		});
 		ctx.session.on('conflict', () => { // §6.9 部屋再作成
 			this.forcedMsg = 'msg.conflict.blocked';
@@ -3111,6 +3124,12 @@ export class RoomApp {
 			oa: ctx.room.oa || [],
 			mx: +ctx.room.mx || 0, // 追加仕様: 単一画像上限（bytes）
 		};
+		// v2.62 §103: cr を新しく宣言する C には seed 知識証明を同封する。証明のない cr 変更は受信側が
+		// 採用しない（部屋名だけを知る第三者の takeover で、既存メンバーの room.json の cr が書き換わらない）。
+		if (ctx.session && ctx.session.crAttest) {
+			const at = await ctx.session.crAttest(o.cr, o.cg);
+			if (at) Object.assign(o, at);
+		}
 		const cl = (ctx.room && ctx.room.claim) || this._claimFor(ctx); // v2.30 §57: 公式 claim 周知（受領側の self 判定基準）
 		if (cl) o.claim = cl;
 		if (ctx._delSig) { // v2.23 §50: 作成者移譲の証明（旧鍵署名）。移譲直後の初 C 一回だけ同封

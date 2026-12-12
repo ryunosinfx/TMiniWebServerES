@@ -40,6 +40,7 @@ export const CFG = {
 	G_HOLD_MS: 30000, // 送信完了 chunks の G 再送保持（通常）
 	SRV_G_HOLD_MS: 10000, // サーバーモードは供給数が多いため短縮
 	CAL_WINDOW_PAGES: 3,
+	CR_PROBE_MS: 2500, // v2.62 §103: 作成者特権（room.json の cr==自 uid）発動前の在室確認窓。応答があれば採決で決着
 	CAL_VIRT_ROWS: true, // v2.60 §101: 節内のスロットを行単位の窓化（false で従来どおり全スロット生成）
 	MAX_IMG_BYTES: 10 * 1024 * 1024, // 単一画像上限の既定(10MB)。部屋作成時に room.mx(bytes) で上書き可(§追加仕様)
 	HASH_ROUNDS: 10,
@@ -56,7 +57,7 @@ export const CFG = {
 // フレーム種別（仕様 §8.2 表と一致）
 export const IR = {
 	APP_NAME: 'ImageRoom', // v2.27 §54: ヘルプ表示（アプリ名・バージョンは spec ステータスと同期して更新）
-	APP_VER: '2.61', // spec ステータス行と同期
+	APP_VER: '2.62', // spec ステータス行と同期
 	W: 'W', // 参加要求（認証前可）
 	O: 'O', // 認証採決
 	C: 'C', // 部屋設定通知

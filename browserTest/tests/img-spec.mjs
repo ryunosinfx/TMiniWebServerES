@@ -568,6 +568,10 @@ await A.fill('input[name="ir-cmx"]', '1');
 await A.click('.ir-frm button:has-text("部屋作成")');
 await A.waitForSelector('input[type=file]', { timeout: 20000 });
 ck('creatorView', true);
+// v2.62 §103: 作成者のログインは在室確認窓（CR_PROBE_MS）ぶん in-flight になる。シェルが出ただけの段階で
+// 後続の UI 操作やページ非表示（hibernate の leave）が割り込むと作成ログインが中断され、作成後処理
+// （ir_lastdef 保存など）が飛ぶ。作成の確立を待ってから進める（後続の §89 以降と同じ待ち方）。
+await A.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state?.authed, null, { timeout: 45000, polling: 300 });
 
 // サブタブ: URL QR / パスワード QR（作成者のみ）
 ck('creatorSubtabs', await A.locator('.ir-subtabs .ir-subtab').count() === 3);
@@ -3695,6 +3699,95 @@ await K1.close();
 	ck('autoJoinRestored102', auto102.clicked && auto102.authed && !auto102.conflict && !auto102.pwForm, auto102);
 	await C102.close();
 	await B102.close();
+}
+
+{ // v2.62 §103: 作成者（room.cr）宣言の強化 — 在室確認後の特権発動 / seed 証明なき cr 変更は採用しない / 交代の可視化
+	const N103 = 'E103' + Date.now().toString(36).slice(-6),
+		W103 = 'e103-pw-12345';
+	const open103 = async (p, uid, pw) => {
+		await p.goto(BASE + '/img_room.html');
+		await p.waitForSelector('button:has-text("参加")');
+		await p.click('button:has-text("部屋作成")');
+		await p.fill('input[name="ir-cn"]', N103);
+		await p.fill('input[name="ir-cuid"]', uid);
+		await p.fill('input[name="ir-cpw"]', pw);
+		const t0 = Date.now();
+		await p.click('.ir-frm button:has-text("部屋作成")');
+		const ok = await p.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state?.authed, null, { timeout: 45000, polling: 400 }).then(() => true, () => false);
+		return {
+			ms: Date.now() - t0,
+			ok,
+			info: await p.evaluate(() => {
+				const c = window.__IRAPP.activeCtx();
+				if (!c) return { authed: false };
+				window.__S103 = c.session; // 強制ログアウト後も room/state を読むため
+				return { rid: c.rid, authed: !!c.session.state.authed, cr: c.session.room.cr, cg: c.session.room.cg };
+			}),
+		};
+	};
+	const A103 = await mk('A103'),
+		a103 = await open103(A103, 'UA103', W103);
+	ck('emptyRoomClaim103', a103.ok && a103.ms < 12000, a103); // ① 空部屋で作成者特権は在室確認（CR_PROBE_MS）後に発動（復帰性・作成 UX を維持）
+	// ② 部屋名だけを知る第三者（別 OPFS・別パスワード・A の秘密鍵なし）が同名を作り直しても入室できない
+	const B103 = await mk('B103'),
+		b103 = await open103(B103, 'UB103', 'other-pw-99999');
+	ck('takeoverBlocked103', b103.info.rid === a103.info.rid && !b103.ok && !b103.info.authed, b103);
+	// ③ 在室していた側は退場も競合記録も作られない（cg が進んで §6.9 で弾かれる旧動作の排除）
+	await A103.waitForTimeout(2500);
+	const a3 = await A103.evaluate(async rid => {
+		const s = window.__S103,
+			it = (await window.__IRAPP.roomList()).find(x => x.rid === rid);
+		return { authed: !!s.state.authed, conflict: !!s.room.conflict, cDiff: !!s._cDiff, cr: s.room.cr, savedCr: it ? it.room.cr : null };
+	}, a103.info.rid);
+	ck('victimUntouched103', a3.authed && !a3.conflict && !a3.cDiff && a3.cr === 'UA103' && a3.savedCr === 'UA103', a3);
+	// ④ 証明なしの cr 宣言（crat 無し・cg は新しい C）は採用候補にせず、room.json の cr も書き換えない
+	//（中継は差出人へ反射しないので、宣言は別クライアント B から注入する）
+	await A103.evaluate(() => {
+		window.__CRN103 = [];
+		window.__S103.on('crChange', pl => window.__CRN103.push({ to: pl.to, proven: !!pl.proven }));
+	});
+	const inj = await B103.evaluate(async rid => {
+		const s = window.__S103;
+		if (!s) return { err: 'no sender session' };
+		const rm = await window.__IRAPP.readRoom(rid);
+		s.sendFrame(JSON.stringify({ ir: 'C', rid, uid: 'UX103', cr: 'UX103', cg: Date.now() + 5000, pw: 'forgedseed', pwSalt: rm.pwSalt, srvOn: false, xorig: false, oa: [], mx: 0 }));
+		return { sent: true };
+	}, a103.info.rid);
+	await A103.waitForTimeout(3000);
+	const a4 = await A103.evaluate(async rid => {
+		const s = window.__S103,
+			it = (await window.__IRAPP.roomList()).find(x => x.rid === rid);
+		return {
+			notes: window.__CRN103 || [],
+			cPend: s._cPend || null,
+			memoryCr: s.room.cr,
+			savedCr: it ? it.room.cr : null,
+		};
+	}, a103.info.rid);
+	ck('crUnprovenRefused103', inj.sent && a4.memoryCr === 'UA103' && a4.savedCr === 'UA103' && a4.cPend === null && a4.notes.some(x => x.to === 'UX103' && !x.proven), { inj, a4 });
+	// ⑤ 同じパスワードでの再作成（§6.9 の正当な復帰）は証明が通るので、pw 再ログイン後に新作成者へ収束する
+	const C103 = await mk('C103'),
+		c103 = await open103(C103, 'UC103', W103);
+	ck('samePwRecreate103', c103.ok && c103.info.cr === 'UC103', c103);
+	const a5 = await A103.evaluate(async ([rid, pw]) => {
+		const app = window.__IRAPP,
+			rm = await app.readRoom(rid),
+			ctx = await app.openRoom({ rid, nb: rm.nm, room: rm, uid: 'UA103', mode: 'normal' }),
+			s = ctx.session,
+			ok = await s.login({ password: pw, mode: 'normal', uid: 'UA103' });
+		for (let i = 0; i < 40 && (s.room.cr === 'UA103' || !!s.room.conflict); i++) await new Promise(r => setTimeout(r, 500));
+		return { ok: !!ok, authed: !!s.state.authed, cr: s.room.cr, conflict: !!s.room.conflict };
+	}, [a103.info.rid, W103]);
+	ck('provenAdopt103', a5.ok && a5.authed && a5.cr === 'UC103' && !a5.conflict, a5); // ⑥ seed 証明のある交代は採用される（§102 の収束は維持）
+	// ⑥ 交代の出所を UI に出す（証明済みは .ir-tabcr に検証済みの注記）
+	const note103 = await A103.evaluate(() => ({
+		tabs: [...document.querySelectorAll('.ir-tabcr')].map(e => e.textContent.trim()),
+		bad: [...document.querySelectorAll('.ir-tabcr.bad')].map(e => e.textContent.trim()),
+	}));
+	ck('crNoteShown103', note103.tabs.some(x => /検証済み/.test(x) && /UC103/.test(x)), note103);
+	await A103.close();
+	await B103.close();
+	await C103.close();
 }
 
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));

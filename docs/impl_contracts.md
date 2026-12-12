@@ -308,7 +308,14 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
-// §102 v2.61: §6.9 の競合記録（room.json の conflict:true）は平文パスワード入力による認証成功（pwProven /
+// §103 v2.62: 作成者特権（room.json の cr==自 uid）は在室確認窓 CFG.CR_PROBE_MS(既定2500ms,0で無効) 後に発動。
+// login() の cc 判定で W を配信し _armProbe() が待機、O/J が届けば _armVoteTimer() で通常採決（§6.2）へ移る
+// （在室者が拒否権＝部屋名だけの takeover 入室を NOK で止める）。無応答時のみ _authOk（§96 と同じ終端判定）。
+// cr を変える C は §50 の del または crat（seed 知識証明。crAttest/_verifyCrat、anonce="cr:"+rid+":"+cr+":"+cg）が
+// 通った時だけ _cPend（採用候補）。同一 (cr,cg) はキャッシュ済み証明を再周知時にも必ず同封する。証明なき宣言は
+// room.json の cr を書き換えない。crChange emit → room_app ctx._crNote（.ir-tabcr / .ir-tabcr.bad、msg.cr.proven/unproven）。
+// pw ログイン送信中（_login.pwGiven）の競合 C は退場させず _markConflict のみ、採用は _authOk（§102）へ委ねる。
+// 検査: img-spec §103（takeoverBlocked103 ほか 7）。
 // _login.pwGiven）でのみ解除。保管 seed だけの rejoin/_reauth/tryResume/login({seed}) は解除しない。
 // 解除と同時に再作成後の cr/cg を採用（_cPend 記録 + _pwLogin セッションの C 採用）。leave() で _cPend/_pwLogin を捨てる。
 // 0 票再作成認証（§96）は conflict 中のまま禁止。検査: img-spec §102（pwLoginClears102 ほか 7）。
