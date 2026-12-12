@@ -89,11 +89,11 @@ export class RoomApp {
 		this.setCssVars();
 		this.mkShell();
 		// v2.64 §105: 自動スリープ（ロック）抑止。ロゴ下に帯状の動画を置き、再生中の動画で使用中を示す。
-		// 動画だけ KA_ON（既定 true）で自動開始（ミュート autoplay は操作不要）。20kHz 以上のホワイトノイズは
+		// 動画だけ KA_ON で自動開始（ミュート autoplay は操作不要）。KA_ON は既定 false のオプションで、ホワイトノイズは
 		// セッションごとに帯内のタップでのみ開始する（自動開始しない。周囲の動物に聞こえるため）。
 		this.ka = new KeepAwake({ t, cfg: this.cfg, onState: () => this.lblHdr() });
 		this.ka.mount(this.kaBand);
-		if (this.cfg.KA_ON !== false) this.ka.enable().catch(e => ef(e, 'room_app.ka.auto'));
+		if (this.cfg.KA_ON === true) this.ka.enable().catch(e => ef(e, 'room_app.ka.auto')); // §106: 明示的に有効化した端末だけ
 		if (this._lanWarn) {
 			Toast(this._lanWarn);
 			this._lanWarn = null;
@@ -3015,6 +3015,28 @@ export class RoomApp {
 				if (a && a.cal) a.cal.setCols(this.cfg.LIST_COLS);
 			});
 		}
+		// v2.65 §106: 自動スリープ抑止（§105）はオプション。既定 OFF で、ここで有効化した端末だけが
+		// 起動時に帯を出す（ヘッダーの 🔅 でもセッション限定で ON にできる。そちらは今回限り）
+		Vw.add(box, 'h4').textContent = t('ka.sec');
+		Vw.add(box, 'div', { class: 'ir-mut' }).textContent = t('ka.note.opt');
+		const karow = Vw.div(box, { class: 'ir-row' }),
+			kalbl = Vw.add(karow, 'label', { class: 'ir-remline' }),
+			kai = Vw.ipt(kalbl, { type: 'checkbox', name: 'chk-ka-on' });
+		kai.checked = this.cfg.KA_ON === true;
+		Vw.add(kalbl, 'span').textContent = t('set.ka.on');
+		Vw.ael(kai, 'change', () => {
+			this.cfg.KA_ON = kai.checked;
+			AppSettings.set('KA_ON', kai.checked).catch(e => {
+				this.cfg.KA_ON = !kai.checked; // v2.22 §49 方式: 保存に失敗したら楽観的メモリも戻す
+				kai.checked = !kai.checked;
+				ef(e, 'room_app.cfgPersist.KA');
+				Toast(t('err.persist'));
+			});
+			// 設定を変えた瞬間から効かせる（ON で帯を出す。OFF で帯・動画・超音波をすべて止める）
+			if (kai.checked) this.ka.enable().catch(e => ef(e, 'room_app.ka.cfg'));
+			else this.ka.disable();
+			this.lblHdr();
+		});
 		// v2.39 §68: 接続情報（WebSocket URL）はログイン/作成画面だけでなく設定画面からも
 		Vw.add(box, 'h4').textContent = t('ws.title');
 		Vw.add(box, 'div', { class: 'ir-mut' }).textContent = t('ws.note');

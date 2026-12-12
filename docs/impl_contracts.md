@@ -317,7 +317,12 @@ new RoomApp() .boot() // window.onload から呼ぶ
 // measure()（≥20kHz と ≤10kHz の平均 dB と差。実測で帯域を検証するためテストが読む）。
 // 値の契約: KA_GAIN は kaGain() で 0〜0.06、KA_HZ は kaHz() で 20000 未満へ下げない（可聴域にしない）。
 // visibilitychange で非表示中は動画・超音波とも停止し、可視復帰時に動画と Wake Lock を再取得、
-// 明示開始済みの超音波（_usWant）だけ再開する。設定 KA_ON=false では起動時に帯を自動で出さない。
+// 明示開始済みの超音波（_usWant）だけ再開する。
+// §106 v2.65: KA_ON は既定 false（オプション）。起動時の自動開始は cfg.KA_ON === true のときだけ。
+// 恒久 ON は 👁 表示設定（viewCfgForm の input[name=chk-ka-on]）で AppSettings.set('KA_ON', bool) を保存し、
+// 切替の瞬間から enable()/disable() を呼ぶ。保存失敗なら楽観的に変えたメモリ値と checkbox も戻す（§49 方式）。
+// ヘッダー 🔅/🔆 はセッション限定の ON/OFF で設定は変えない。設定 OFF のまま ON にしたときは帯に
+// 「今回限りの ON」（ka.note.session）を出し、設定で有効化していなければ次回起動時は帯も音も出ない。
 // §104 v2.63: 作成者特権は「room.cr==自 uid かつ鍵自認（keyCr）」でなければ発動しない（鍵なしで
 // 作成者名でログインした端末は一般参加者）。RoomSession.keyCr（既定 false＝fail-closed）と isCr() を
 // 用意し、login の作成者特権（§103-B）・updateSettings・新規参加者への C 再配信（§8.3）・§6.9 の競合

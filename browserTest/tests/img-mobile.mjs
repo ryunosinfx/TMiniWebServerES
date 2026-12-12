@@ -268,7 +268,13 @@ const t86 = await p.evaluate(() => {
 ck('tallModalFits', t86.boxBottom <= t86.vh + 1 && t86.rowBottom <= t86.vh + 1 && t86.ih >= 100 && t86.ih < t86.nh && t86.modeFit, JSON.stringify(t86));
 await shot('img_mob_10_tall86.png');
 await p.click('.ir-mclose');
-// ---- v2.64 §105: 狭い画面でもスリープ抑止の帯が破綻しない（状態行が折り返せば帯自身が伸びる）----
+// ---- v2.65 §105/§106: スリープ抑止はオプション（既定 OFF）。ON にした狭い画面でも破綻しない----
+ck('kaDefaultOff', await p.evaluate(() => {
+	const b = document.querySelector('.ir-kaband'), k = window.__IRAPP.ka;
+	return !!b && b.classList.contains('off') && k.on === false && !k.actx;
+}));
+await p.click('button[data-act="ka"]'); // 今回限りの ON（設定 KA_ON は変えない）
+await p.waitForTimeout(2800); // 帯の生成 + 2 秒録画のループ動画化
 const kb = await p.evaluate(() => {
 	const b = document.querySelector('.ir-kaband');
 	if (!b) return null;

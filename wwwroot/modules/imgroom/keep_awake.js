@@ -8,6 +8,9 @@
 //     20kHz 未満の指定を受け付けない。人の耳には聞こえないが犬猫等には聞こえるため、帯内に常時表示する。
 //  3. タブが非表示の間は動画・音声とも停止（ポケットの中で超音波を出し続けない）。復帰時に再要求・再開。
 //  4. 帯（動画）そのものが ON の可視インジケーター。帯の表示のみ設定 KA_ON=false で常時無効化できる。
+//  5. v2.65 §106: これはオプションで既定 OFF。設定 KA_ON=true（表示設定のcheckbox）を
+//     有効にした端末だけが起動時に帯を出す。ヘッダーの 🔅 でもセッション限定で ON に
+//     できるが、その場合は帯に「今回限りの ON」と出す（設定は変えない）。
 import { ef, T, F, N } from '../../Y.js';
 import { Vw } from '../../Vw.js';
 import { AppSettings } from '../app_settings.js';
@@ -500,7 +503,9 @@ export class KeepAwake {
 		});
 		const off = Vw.btn(this.stat, { class: 'ir-kab warn', text: this.t('ka.off') });
 		Vw.click(off, () => this.disable());
-		const nt = this.warn || (this.us ? this.t('ka.note.pet') : this.t('ka.note.best'));
+		// 既定 OFF のオプション（§106）。設定で有効化していない「今回限りの ON」であることを帯に出す
+		let nt = this.warn || (this.us ? this.t('ka.note.pet') : this.t('ka.note.best'));
+		if (this.cfg.KA_ON !== true) nt += ' ' + this.t('ka.note.session');
 		Vw.add(this.stat, 'span', { class: 'ir-kanote', text: nt });
 	}
 }
