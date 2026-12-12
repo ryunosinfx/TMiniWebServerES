@@ -34,6 +34,7 @@ export default {
 	'msg.conflict.blocked': '部屋が再作成済みのため自動再参加できません', // §12 room.json conflict
 	'msg.cr.proven': '作成者が変更されました（この部屋のパスワードで検証済み）', // §103 cr 交代（seed 証明あり）
 	'msg.cr.unproven': '別の作成者宣言を検知しました。この部屋のパスワードで検証できないため設定は採用していません', // §103 証明なき cr 宣言
+	'lbl.cr.nokey': '（この端末は作成者の鍵を持たないため通常ユーザー）', // §104 鍵なしの作成者名ログイン
 	'msg.month.expire': 'UTC 月境界に達しました。パスワード再入力で再ログインしてください', // §12 / §6.7
 	'msg.offline': 'オフラインモードです', // §9.7 WS 切断
 	'msg.fetch.progress': '取得中 {n}/{m}',

@@ -287,8 +287,11 @@ export class RoomApp {
 		if (ctx.session) ctx.session.claimPk = (claimParse(claim) || {}).pk || ''; // v2.23 §50: 移譲 C の del 検証用公開鍵
 		if (v.ok && !ctx.room.cr && v.cr) ctx.room.cr = v.cr; // 作成者不明状態の救済: 署名検証できたクレームから認識
 		if (v.ok && claim) ctx.room.claim = claim; // v2.30 §57: 検証済み公式 claim を部屋レコードへ（pushC で周知）
-		if (v.ok && claim && ctx.room.cr === ctx.uid) this.pushC(ctx).catch(e => ef(e, 'room_app.claimPush')); // v2.30 §57: 作成者は公式 claim 入り C を即再配信（新規参加者へ周知）
-		if (keys && (await this._crSelfCheck(ctx, claim))) { // v2.30 §57: 厳格一致でのみ self 認定
+		const selfOk = !!(keys && (await this._crSelfCheck(ctx, claim))); // v2.63 §104: 鍵自認（§57 の strict self）をここで確定し、作成者特権の gate に渡す
+		if (v.ok && claim && ctx.room.cr === ctx.uid && selfOk) this.pushC(ctx).catch(e => ef(e, 'room_app.claimPush')); // v2.30 §57: 作成者は公式 claim 入り C を即再配信（新規参加者へ周知）
+		ctx._keyCr = selfOk; // v2.63 §104: session 側の作成者特権 gate（isCr()）へ同期。公式 claim と自機鍵が不一致なら鍵を持っていても特権を外す
+		if (ctx.session) ctx.session.keyCr = selfOk;
+		if (selfOk) { // v2.30 §57: 厳格一致でのみ self 認定
 			ctx._crInfo.self = true;
 			if (v.ok && ctx.room.cr !== ctx.uid && ctx._crInfo.cr === ctx.uid) ctx.room.cr = ctx.uid;
 			else if (!v.ok && ctx._crInfo.cr === ctx.uid) ctx.room.cr = ctx.uid;
@@ -299,7 +302,10 @@ export class RoomApp {
 	_paintSelf(ctx) { // v2.30 §57: strict self 再評価（非同期）→ バッジ/ヘッダ再描画
 		(async () => {
 			const cl = (ctx.room && ctx.room.claim) || this._claimFor(ctx);
-			const s = ctx.room.cr === ctx.uid && !!(await this._crSelfCheck(ctx, cl));
+			const k = !!(await this._crSelfCheck(ctx, cl)), // v2.63 §104: 鍵自認（uid 一致とは別管理）
+				s = ctx.room.cr === ctx.uid && k;
+			ctx._keyCr = k;
+			if (ctx.session) ctx.session.keyCr = k;
 			if (ctx._crInfo) {
 				if (!ctx._crInfo.claim && cl) ctx._crInfo.claim = cl;
 				ctx._crInfo.self = s;
@@ -476,7 +482,8 @@ export class RoomApp {
 			const tw = Vw.add(b, 'span', { class: 'ir-tabt' });
 			Vw.add(tw, 'span').textContent = ctx.title;
 			if (ctx._crNote) Vw.add(tw, 'span', { class: 'ir-tabcr' + (ctx._crNote.bad ? ' bad' : '') }).textContent = ctx._crNote.txt; // v2.62 §103: 交代の出所（未確認は明示）
-			if (ctx.room.cr) Vw.add(tw, 'span', { class: 'ir-tabcr' }).textContent = I18N.t('lbl.cr') + ' ' + ctx.room.cr; // v2.34 §61
+			if (ctx.room.cr) Vw.add(tw, 'span', { class: 'ir-tabcr' }).textContent = I18N.t('lbl.cr') + ' ' + ctx.room.cr;
+			if (ctx.room.cr === ctx.uid && !ctx._keyCr) Vw.add(tw, 'span', { class: 'ir-tabcr bad' }).textContent = I18N.t('lbl.cr.nokey'); // v2.63 §104: 鍵なしの同名ログインは通常ユーザーである旨 // v2.34 §61
 			const st = ctx.session.state || {};
 			Badge(b, st.online ? 'ir-bdgon' : 'ir-bdgoff', st.online ? 'ON' : 'OFF');
 			if (st.mirror) Badge(b, 'ir-bdg', 'M');
@@ -495,7 +502,11 @@ export class RoomApp {
 		Vw.sS(e.modeWrap, { display: ctx && ctx.mode !== 'server' ? '' : 'none' });
 		if (e.modeSel) e.modeSel.value = ctx && ctx.mode !== 'server' ? ctx.mode : 'normal'; // v2.14 §41
 		for (const k of ['trash', 'bulk', 'logout', 'tgs', 'thumbs']) Vw.sS(e[k], { display: ctx ? disp(true) : disp(false) }); // v2.43 §80: thumbs 参加中のみ表示
-		Vw.sS(e.menu, { display: ctx && ctx.room.cr === ctx.uid && (!ctx._crInfo || ctx._crInfo.self) ? '' : 'none' }); // 作成者 §5.3 / v2.30 §57: 鍵自認必須（claim 無き従来部屋は uid フォールバック）のみ §5.3
+		Vw.sS(e.menu, { display: this.crSelf(ctx) ? '' : 'none' }); // 作成者 §5.3 / v2.30 §57 / v2.63 §104: 鍵自認必須（claim の有無や名前一致だけでは出さない） // 作成者 §5.3 / v2.30 §57: 鍵自認必須（claim 無き従来部屋は uid フォールバック）のみ §5.3
+	}
+	// v2.63 §104: 作成者として操作できるのは「room.cr==自 uid かつ鍵自認」の端末だけ。名前だけの一致は通常ユーザー
+	crSelf(ctx) {
+		return !!(ctx && ctx.room.cr === ctx.uid && ctx._keyCr);
 	}
 	activeCtx() {
 		return this.rooms.get(this.active) || null;
@@ -964,6 +975,11 @@ export class RoomApp {
 		this.activate(rid);
 		let ok = false;
 		ctx._loginGave = false; // v2.55 §96: 再試行中のセッションは採決待ち帯を再び出せるようにする
+		if (ctx.uid !== uid) { // v2.63 §104: ログイン名を変えて入り直した場合、アプリ側の作成者判定（ctx.uid）と鍵自認を組み直す
+			ctx.uid = uid;
+			ctx._keyCr = await this._crSelfCheck(ctx, ctx.room.claim);
+			ctx.session.keyCr = ctx._keyCr;
+		}
 		try {
 			ok = await ctx.session.login({ password: pw, mode, uid });
 		} catch (e) {
@@ -1390,6 +1406,11 @@ export class RoomApp {
 			this.activate(hr.rid);
 			let ok = await ctx.session.rejoin().catch(() => false);
 			if (!ok && hr.pw) ok = await ctx.session.login({ password: hr.pw, mode, uid: hr.uid }).catch(() => false);
+			if (ctx.uid !== ctx.session.uid) { // v2.63 §104: 復帰後に実際にログインした uid へアプリ側の作成者判定を合わせる（ctx と session のズレで特権が残らないようにする）
+				ctx.uid = ctx.session.uid;
+				ctx._keyCr = await this._crSelfCheck(ctx, ctx.room.claim);
+				ctx.session.keyCr = ctx._keyCr;
+			}
 			if (!ok) {
 				this.loginForm(hr.rid, room);
 				Toast(t('msg.hiber.fail'));
@@ -1423,6 +1444,10 @@ export class RoomApp {
 			}
 		};
 		ctx.session = new RoomSession({ rid, room: ctx.room, uid, mode, settings: AppSettings, transfer: ctx.transfer });
+		// v2.63 §104: 作成者特権の資格をセッションへ引き渡す（§57 の strict self と同一源）。鍵なし端末は false のまま
+		// ＝作成者名でログインしても通常ユーザー。作成直後の doCreate では鍵を振り出した後に openRoom されるのでここで true になる
+		ctx._keyCr = await this._crSelfCheck(ctx, ctx.room.claim);
+		ctx.session.keyCr = ctx._keyCr;
 		ctx.collection = new Collection({ rid, nameB64U: nb, uid, store: this.store, cfg, sendFrame: s => ctx.session.sendFrame(s) });
 		ctx.collection.cfg.MAX_IMG_BYTES = +ctx.room.mx > 0 ? +ctx.room.mx : cfg.MAX_IMG_BYTES; // 部屋毎上限（追加仕様。C 受信で共有部側も更新）
 		await ctx.collection.loadManifest();
@@ -1646,7 +1671,7 @@ export class RoomApp {
 			this.usageDirty();
 			this.renderTabs();
 			this._paintSelf(ctx); // v2.30 §57: 厳格 self 再評価（バッジと作成者設定ボタン）
-			if (ctx.room.cr === ctx.uid) this.pushC(ctx).catch(() => {}); // 追加仕様: 作成者は設定(mx 等)を再配信（cg 同一分は受信側で無視・新規参加者は採用）
+			if (this.crSelf(ctx)) this.pushC(ctx).catch(() => {}); // v2.63 §104: 鍵自認端末のみ（同名の鍵なしログインは配信しない） // 追加仕様: 作成者は設定(mx 等)を再配信（cg 同一分は受信側で無視・新規参加者は採用）
 			if (ctx.sheet) ctx.sheet.broadcastMNow(); // §9.4 自保持索引の周知
 			if (ctx.offload) ctx.offload.scanSoon(2000); // v2.43 §80
 			setTimeout(() => { try { this._tagAsk(ctx); } catch (e) { ef(e, 'room_app.tagAsk'); } }, 1500 + Math.random() * 1500); // v2.19 §46: 同期時に部屋タグ登録表を取得（遅延で参加直後の roster 確定を待つ）
@@ -1675,6 +1700,10 @@ export class RoomApp {
 				ctx.warned = true;
 				Toast(t(lw.type === 'xorig' ? 'msg.xorig.mismatch' : 'msg.conflict.blocked'));
 			}
+		});
+		ctx.session.on('crLearn', () => { // v2.63 §104: 作成者名を初めて知った時点での表記更新（移譲 Toast は出さない）
+			this._paintSelf(ctx);
+			this.paintCr(ctx);
 		});
 		ctx.session.on('cr', pl => { // v2.23 §50: 作成者移譲の受信反映（ヘッダバッジ/サブタブの作り直し）
 			if (ctx._crInfo) {
@@ -1829,7 +1858,7 @@ export class RoomApp {
 		ctx.authWait = Vw.div(this.main, { class: 'ir-authwait' });
 		this.paintAuthWait(ctx);
 		// 作成者専用サブタブ: 画像 ⇄ URL QR ⇄ パスワード QR（追加仕様・作成者のみ表示）
-		if (ctx.room.cr === ctx.uid) {
+		if (this.crSelf(ctx)) { // v2.63 §104: 鍵を持たない作成者名ログインには QR 系（部屋パスワードを表示し得る）を出さない
 			const st = Vw.div(this.main, { class: 'ir-subtabs' });
 			for (const [k, key] of [['imgs', 'tab.view.imgs'], ['qrurl', 'tab.view.qrurl'], ['qrpw', 'tab.view.qrpw']]) {
 				const b = Vw.btn(st, { class: 'ir-subtab' + ((ctx.sub || 'imgs') === k ? ' on' : '') });
@@ -3000,7 +3029,7 @@ export class RoomApp {
 
 	roomMenu() {
 		const ctx = this.activeCtx();
-		if (!ctx || ctx.room.cr !== ctx.uid) return; // 作成者本人のみ（§5.3/§6.2）
+		if (!this.crSelf(ctx)) return; // 作成者本人のみ（§5.3/§6.2）＋ v2.63 §104: 鍵自認端末のみ（部屋設定の入口は UI でも隠れている二重防御）
 		const box = this.dlg(t('btn.room.menu'));
 		{ // v2.23 §50: 秘密鍵ダウンロード（作成者のみ。他端末のログインフォームへアップロードして移譲）
 			const kR = Vw.div(box, { class: 'ir-row' }),

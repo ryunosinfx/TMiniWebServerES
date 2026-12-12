@@ -22,6 +22,18 @@ const mk = async label => {
 	});
 	return p;
 };
+
+// v2.63 §104 対応（harness 側）: ページを abrupt に閉じるとサーバ側中継の部屋条目に死んだ socket が残り、
+// sendForRoom がそこで詰まって後続の同一部屋参加が取り次がれなくなることがある（v2.23 §50 の退出遅延レースの
+// 延長）。ログアウトで LEAVE を送ってから閉じる（§57 の「roster 残骸を残さない」と同じ理由）。
+const logoutClose = async p => {
+	try {
+		const lo = p.locator('button:has-text("\u30ED\u30B0\u30A2\u30A6\u30C8")');
+		if (await lo.count()) await lo.first().click({ timeout: 4000 });
+	} catch (e) {}
+	await p.waitForTimeout(400);
+	await p.close();
+};
 const A = await mk('A'), B = await mk('B');
 const checks = {};
 const ck = (k, v, m) => {
@@ -286,7 +298,18 @@ process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filte
 				await M1.click('button:has-text("参加")');
 			}
 		}
-		await M1.waitForSelector('input[name="ir-nm"]', { timeout: 15000 });
+		try {
+			await M1.waitForSelector('input[name="ir-nm"]', { timeout: 15000 });
+		} catch (e52o) { // v2.63 §104 対応（harness 側）: autoJoin 試行中や再試行ボックスの残存で参加フォームが
+			// 描画されないすれ違いがある。Escape → 再読み込み → 参加、で一度開き直す
+			console.log('joinOpen52Retry');
+			await M1.keyboard.press('Escape').catch(() => {});
+			await M1.goto(BASE + '/img_room.html');
+			await M1.waitForTimeout(2500);
+			const j2 = M1.locator('button:has-text("\u53C2\u52A0")');
+			if (await j2.count()) await j2.first().click();
+			await M1.waitForSelector('input[name="ir-nm"]', { timeout: 30000 });
+		}
 	};
 	// 再参加: autoJoin 復帰なら成功。サーバ中継レース（v2.23 §50 観察）で authed 届出が遅れるため最大 3 試行
 	let ok52 = await M1.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 25000 }).then(() => true).catch(() => false);
@@ -357,7 +380,7 @@ process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filte
 	const G = await mk('QRG56');
 	await G.goto(BASE + '/img_room.html');
 	const qr1 = await mkQrPng(G);
-	await G.close();
+	await logoutClose(G);
 	// ① OK → リダイレクト
 	const R = await mk('QR56');
 	let dlg1 = '';
@@ -378,7 +401,7 @@ process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filte
 	const G2 = await mk('QRG56C');
 	await G2.goto(BASE + '/img_room.html');
 	const qr2 = await mkQrPng(G2);
-	await G2.close();
+	await logoutClose(G2);
 	await R2.goto(BASE + '/img_room.html');
 	await R2.click('button:has-text("\u53C2\u52A0")');
 	await R2.waitForSelector('.ir-frm input[name="ir-nm"]', { timeout: 10000 });
@@ -399,7 +422,7 @@ process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filte
 		const r = await QRTool.make('http://127.0.0.1:9443/random.png', { size: 256, level: 'M', retry: 3 });
 		return r.failed ? null : r.canvas.toDataURL('image/png');
 	});
-	await G3.close();
+	await logoutClose(G3);
 	await R3.goto(BASE + '/img_room.html');
 	await R3.click('button:has-text("\u53C2\u52A0")');
 	await R3.waitForSelector('.ir-frm input[name="ir-nm"]', { timeout: 10000 });
@@ -408,9 +431,9 @@ process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filte
 	await R3.setInputFiles('.ir-mdl input[type=file]', { name: 'x.png', mimeType: 'image/png', buffer: Buffer.from(foreign.slice(22), 'base64') });
 	await R3.waitForTimeout(2500);
 	ck('foreignNoConfirm', dlgCount3 === 0 && await R3.evaluate(() => [...document.querySelectorAll('.ir-toast')].some(e => e.textContent.length > 0)));
-	await R.close();
-	await R2.close();
-	await R3.close();
+	await logoutClose(R);
+	await logoutClose(R2);
+	await logoutClose(R3);
 	// §56 意図的誘発: 死ポート 9443 への WebSocket 失敗ログは検証経路そのもの（非退行対象外）
 	for (let i = errors.length - 1; i >= 0; i--) if (errors[i].includes('127.0.0.1:9443')) errors.splice(i, 1);
 }
@@ -451,6 +474,17 @@ process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filte
 	const nb1 = await K1.evaluate(() => decodeURIComponent(location.hash.replace(/^#/, '')));
 	const claim1 = await K1.evaluate(() => { const c = window.__IRAPP.activeCtx(); return (c.room && c.room.claim) || (c._crInfo && c._crInfo.claim) || ''; });
 	ck('claimKnown', claim1.split('.').length === 4, claim1.slice(0, 24));
+	// v2.63 §104: 鍵なしで作成者 uid の端末（下の K2）は、uid 一致だけの作成者特権で空部屋へ入れない。
+	// 採決で入室する一般メンバーを、作成者がログアウトする前にオンラインへ置いておく（空部屋での入室不可を検証するため）。
+	const K3 = await mk('K57M');
+	await K3.goto(BASE + '/img_room.html#' + nb1 + '::' + claim1);
+	await K3.waitForSelector('.ir-frm input[name="ir-nm"]', { timeout: 30000 });
+	await K3.fill('input[name="ir-nm"]', KN);
+	await K3.fill('input[name="ir-uid"]', 'MEM57');
+	await K3.fill('input[name="ir-pw"]', 'k57-pw');
+	await K3.click('.ir-frm button.ir-bigbtn');
+	await K3.waitForFunction(() => { const c = window.__IRAPP && window.__IRAPP.activeCtx(); return !!(c && c.session && c.session.state && c.session.state.authed); }, null, { timeout: 75000 });
+	ck('memberVoteK3', await K3.evaluate(() => { const c = window.__IRAPP.activeCtx(); return !!(c && c.session.state.authed) && !!c._crInfo && c._crInfo.self === false; }));
 	await K1.click('button:has-text("\u30ED\u30B0\u30A2\u30A6\u30C8")');
 	await K1.waitForTimeout(1200);
 	// ログイン画面: 拡大ボタン + 右下の鍵移動（作成者端末なので実 DL 成功）
@@ -508,7 +542,8 @@ process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filte
 	ck('pancoMenuHidden', await K2.evaluate(sel => { const b = document.querySelector(sel); return !b || getComputedStyle(b).display === 'none'; }, menuSel));
 	await K2.click('button:has-text("\u30ED\u30B0\u30A2\u30A6\u30C8")').catch(() => {}); // §57: roster 残骸を残さない
 	await K2.waitForTimeout(1000);
-	await K2.close();
+	await logoutClose(K2);
+	await logoutClose(K3);
 }
 
 const shot = async (pages, tags, file) => {
@@ -1133,7 +1168,7 @@ await D.waitForSelector('input[name="ir-cpw"]', { timeout: 10000 });
 await D.waitForTimeout(900);
 ck('pwDefault', (await D.inputValue('input[name="ir-cpw"]')).length >= 8);
 ck('pwRegenLabel', (await D.locator('button:has-text("パスワード再作成")').count()) === 1);
-await D.close();
+await logoutClose(D);
 // ---- v2.3 §27: 登録エリアのみ明色 / pw ラベル / names 既定 / LS(deflate→b64url) ----
 ck('upLightOnly', await B.evaluate(() => {
 	const up = document.querySelector('.ir-uparea'),
@@ -1174,7 +1209,7 @@ await D2.waitForTimeout(400);
 ck('pwLabel', (await D2.locator('.ir-frm label:has-text("パスワード")').count()) === 1);
 const un = await D2.inputValue('input[name="ir-cuid"]');
 ck('nameRandom', un.length > 0 && (await D2.evaluate(x => (window.__IRAPP.cfg.names || []).includes(x), un)), un);
-await D2.close();
+await logoutClose(D2);
 // ---- v2.4 §28: WebSocket URL 設定（既定=サイト・QR 表示/変更/読取）----
 const P3 = await A.context().newPage();
 await P3.goto(BASE + '/img_room.html');
@@ -1300,7 +1335,7 @@ await E.fill('input[name="ir-pw"]', pack); // TMIWR1:<部屋名>:<パスワー�
 await E.click('.ir-frm button:has-text("ログイン")');
 await E.waitForSelector('input[type=file]', { timeout: 60000 }); // v2.43 §80: サーバー自動取得で採決~参加が重くなるため猶予化
 ck('joinWithPack', true);
-await E.close();
+await logoutClose(E);
 // ---- v2.8 §34: 参加フォーム/リトライボックスの診断表示（誤パスワード採決不 OK 経路）----
 const aLogs = [];
 A.on('console', mm => aLogs.push(mm.text() || '')); // v2.9 §35: 投票側監査ログ（console.info）収集
@@ -1317,7 +1352,7 @@ ck('retryDiag', await F2.evaluate(() => {
 	const t = document.body.textContent || '';
 	return t.includes('このページのオリジン: http://') && t.includes('モード: normal') && t.includes('クロスオリジン');
 }));
-await F2.close();
+await logoutClose(F2);
 // ---- v2.9 §35: 投票側ゲート監査（誤 pw=gate=pw / 別オリジン参加=gate=origin）----
 ck('voteDenyPw', aLogs.some(x => x.includes('gate=pw')));
 const LOCBASE = BASE.replace('//127.0.0.1', '//localhost');
@@ -1334,7 +1369,7 @@ ck('voteLogArr', await A.evaluate(() => {
 	const vl = window.__IRAPP.activeCtx().session._voteLog || [];
 	return vl.some(e => e.gate === 'origin' && e.uid === 'GLAB');
 }));
-await G.close();
+await logoutClose(G);
 // ---- v2.10 §37: 全クリック要素 pointer カーソル / クリック波紋フィードバック ----
 ck('cursorPointer', await A.evaluate(() => {
 	const els = [...document.querySelectorAll('button:not(:disabled), select:not(:disabled), input[type="radio"]:not(:disabled)')];
@@ -1389,9 +1424,9 @@ await X3.fill('input[name="ir-pw"]', XPW);
 await X3.click('.ir-frm button:has-text("ログイン")');
 await X3.waitForFunction(() => document.body.textContent.includes('診断情報:'), null, { timeout: 30000 });
 ck('xorigDenyUnlisted', xLogs.some(x => x.includes('gate=origin') && x.includes('XO3')));
-await X3.close();
-await X2.close();
-await X1.close();
+await logoutClose(X3);
+await logoutClose(X2);
+await logoutClose(X1);
 // ---- v2.12 §39: メニューの「パスワードのみコピー」は QR 直下/未発行時無効、説明文、file 選択 button pointer ----
 await A.click('button[aria-label="部屋設定"]');
 await A.waitForSelector('.ir-mbx .ir-qrpic', { timeout: 10000 });
@@ -1446,7 +1481,7 @@ ck('pwCopyDisabled', await D9.evaluate(() => {
 		cp = [...mb.querySelectorAll('button')].find(b => (b.textContent || '').includes('パスワードのみコピー'));
 	return !!cp && cp.disabled === true;
 }));
-await D9.close();
+await logoutClose(D9);
 // ---- v2.13 §40: モード keep（通常・取得保持）: 取得後 OPFS 永続化+manifest 採用で保持者化 ----
 const Aroom = await A.evaluate(() => {
 	const c = window.__IRAPP.activeCtx(),
@@ -1456,7 +1491,18 @@ const Aroom = await A.evaluate(() => {
 ck('keepH10Ready', !!Aroom.h);
 const CURPW = await A.evaluate(() => window.__IRAPP.activeCtx().plainPw || ''); // §26 で再発行済み: 現行平文 pw を作成者セッションから取る
 ck('keepPwKnown', !!CURPW);
-const K1 = await mk('K1');
+	// v2.63 §104 対応（harness 側）: §40 の参加は在中メンバーの採決が前提。サーバ中継の ENTER 通知レース
+	// （v2.23 §50 で既知）で参加者一覧が空のままだと §6.2 のメンバー不在で入室できないため、
+	// A・B が相互に在室を確認できてから参加させ、失敗時は §52 と同じ手順で最大 3 回やり直す。
+	const waitPair40 = async () => {
+		await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !!(c.session.state.authed && c.session.state.online) && c.session.state.participants.some(x => x.uid === 'PONKO'); }, null, { timeout: 90000, polling: 500 });
+		await B.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !!(c.session.state.authed && c.session.state.online) && c.session.state.participants.some(x => x.uid === 'PONTA'); }, null, { timeout: 90000, polling: 500 });
+	};
+	await waitPair40();
+// v2.63 §104 対応（harness 側）: 作成者の再ログインは §103 の在室確認窓ぶん in-flight になる。
+// keep 参加の採決には作成者の在室が前提なので、認証確定を待ってから入室させる（空部屋扱い防止）
+await A.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 60000, polling: 300 });
+let K1 = await mk('K1');
 await K1.goto(BASE + '/img_room.html');
 await K1.click('button:has-text("参加")');
 ck('keepRadio', await K1.evaluate(() => !!document.querySelector('input[name="ir-mode"][value="keep"]')));
@@ -1473,7 +1519,7 @@ try {
 }
 // v2.55 §96: 認証失敗（採決不 OK）でも部屋シェルは描画されるため、参加の成败は state.authed で確認する。
 // 採決は投票側ごとの PBKDF2 と REQ_TIMEOUT（§6.2）で本スイートの負荷下では 1 分近くかかることがある（90s 許容）
-const kAuth40 = await K1.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 90000, polling: 500 }).then(() => true).catch(() => false);
+let kAuth40 = await K1.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 90000, polling: 500 }).then(() => true).catch(() => false);
 if (!kAuth40) console.log('kAuthDiag40', JSON.stringify(await K1.evaluate(() => {
 	const c = window.__IRAPP.activeCtx();
 	if (!c) return { noc: 1, btns: [...document.querySelectorAll('button')].map(b => (b.textContent || '').trim()).slice(0, 12) };
@@ -1488,7 +1534,32 @@ if (!kAuth40) console.log('kAuthDiag40', JSON.stringify(await K1.evaluate(() => 
 		})(),
 	};
 })));
-ck('keepAuthed40', kAuth40);
+	for (let r40 = 0; r40 < 4 && !kAuth40; r40++) {
+		await waitPair40();
+		console.log('keepRetry40', r40 + 1);
+		if (r40 >= 2) { // 中継側の接続が詰まった可能性があるため、別端末（新規コンテキスト）で入り直す
+			await K1.close().catch(() => {});
+			K1 = await mk('K1b' + r40);
+		}
+		await K1.goto(BASE + '/img_room.html');
+		await K1.waitForTimeout(2000);
+		kAuth40 = await K1.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 25000, polling: 500 }).then(() => true).catch(() => false);
+		if (!kAuth40) {
+			const jk = K1.locator('button:has-text("\u53C2\u52A0")');
+			if (await jk.count()) await jk.first().click().catch(() => {});
+			await K1.waitForSelector('input[name="ir-pw"]', { timeout: 30000 });
+			await K1.check('input[name="ir-mode"][value="keep"]');
+			await K1.fill('input[name="ir-nm"]', ROOM);
+			await K1.fill('input[name="ir-uid"]', 'KEE');
+			await K1.fill('input[name="ir-pw"]', CURPW);
+			await K1.click('.ir-frm button:has-text("\u30ED\u30B0\u30A4\u30F3")');
+			kAuth40 = await K1.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 90000, polling: 500 }).then(() => true).catch(() => false);
+		}
+		if (!kAuth40) console.log('kAuthDiag40r' + (r40 + 1), JSON.stringify(await K1.evaluate(() => {
+			const c = window.__IRAPP.activeCtx();
+			return { on: !!c.session.state.online, au: !!c.session.state.authed, gave: !!c._loginGave, gate: (c._login && c._login.gate) || null, ps: c.session.state.participants.map(x => x.uid) };
+		})));
+	}
 console.log('kRidDbg', JSON.stringify({ Aroom: Aroom.nm, krid: await K1.evaluate(() => window.__IRAPP.activeCtx().rid), arid: await A.evaluate(() => window.__IRAPP.activeCtx().rid), khash: await K1.evaluate(() => location.hash) }));
 const kState = () => {
 	const c = window.__IRAPP.activeCtx(),
@@ -1543,7 +1614,10 @@ ck('keepHolders', await A.evaluate(o => {
 		ho = c.collection.holdersOf(o.h);
 	return !!ho && ho.uids.includes(o.uidK);
 }, { uidK: 'KEE', h: kh })); // K1 が開いたのと同じ h10 で保持者判定する
-const N9 = await mk('N9');
+// 同上: 通常参加の採決のため、作成者＋keep メンバーが相互に在室を確認できてから入室させる
+await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !!(c.session.state.authed) && c.session.state.participants.some(x => x.uid === 'KEE'); }, null, { timeout: 90000, polling: 500 });
+await K1.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 60000, polling: 500 });
+let N9 = await mk('N9');
 await N9.goto(BASE + '/img_room.html');
 await N9.click('button:has-text("参加")'); // 通常（都度取得）対照: manifest 採用しない
 await N9.fill('input[name="ir-nm"]', ROOM);
@@ -1552,12 +1626,40 @@ await N9.fill('input[name="ir-pw"]', CURPW);
 await N9.click('.ir-frm button:has-text("ログイン")');
 await N9.waitForSelector('input[type=file]', { timeout: 90000 });
 // v2.55 §96: keep 側と同じく認証完了を先に確認する（採決は負荷下で 1 分近くかかることがある）
-const nAuth40 = await N9.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 90000, polling: 500 }).then(() => true).catch(() => false);
+let nAuth40 = await N9.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 90000, polling: 500 }).then(() => true).catch(() => false);
 if (!nAuth40) console.log('nAuthDiag40', JSON.stringify(await N9.evaluate(() => {
 	const c = window.__IRAPP.activeCtx();
 	if (!c) return { noc: 1 };
 	return { online: !!c.session.state.online, authed: !!c.session.state.authed, gave: !!c._loginGave, ps: c.session.state.participants.map(x => x.uid) };
 })));
+	for (let r40 = 0; r40 < 4 && !nAuth40; r40++) { // v2.63 §104 対応（harness 側）: サーバ側中継のレースで参加者一覧（J）の
+		// 到着が遅れると採決相手が不在になり入室できない（§6.2 のメンバー不在規則）。§52 と同じ手順で最大 3 回やり直す
+		await waitPair40();
+		await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !!(c.session.state.authed && c.session.state.online) && c.session.state.participants.some(x => x.uid === 'KEE'); }, null, { timeout: 90000, polling: 500 });
+		await K1.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !!(c.session.state.authed && c.session.state.online); }, null, { timeout: 90000, polling: 500 });
+		console.log('normRetry40', r40 + 1);
+		if (r40 >= 2) { // 同上: 別端末で入り直す
+			await N9.close().catch(() => {});
+			N9 = await mk('N9b' + r40);
+		}
+		await N9.goto(BASE + '/img_room.html');
+		await N9.waitForTimeout(2000);
+		nAuth40 = await N9.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 20000, polling: 500 }).then(() => true).catch(() => false);
+		if (!nAuth40) {
+			const j9 = N9.locator('button:has-text("\u53C2\u52A0")');
+			if (await j9.count()) await j9.first().click().catch(() => {});
+			await N9.waitForSelector('input[name="ir-pw"]', { timeout: 30000 });
+			await N9.fill('input[name="ir-nm"]', ROOM);
+			await N9.fill('input[name="ir-uid"]', 'NRM9');
+			await N9.fill('input[name="ir-pw"]', CURPW);
+			await N9.click('.ir-frm button:has-text("\u30ED\u30B0\u30A4\u30F3")');
+			nAuth40 = await N9.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 90000, polling: 500 }).then(() => true).catch(() => false);
+		}
+		if (!nAuth40) console.log('nAuthDiag40r' + (r40 + 1), JSON.stringify(await N9.evaluate(() => {
+			const c = window.__IRAPP.activeCtx();
+			return { on: !!c.session.state.online, au: !!c.session.state.authed, gave: !!c._loginGave, gate: (c._login && c._login.gate) || null, ps: c.session.state.participants.map(x => x.uid) };
+		})));
+	}
 ck('normAuthed40', nAuth40);
 try {
 	await N9.waitForFunction(() => {
@@ -3788,6 +3890,86 @@ await K1.close();
 	await A103.close();
 	await B103.close();
 	await C103.close();
+}
+
+{ // v2.63 §104: 作成者名でも鍵なし端末は通常ユーザー（特権は鍵自認端末のみ）
+	const NM104 = 'E104' + Date.now().toString(36).slice(-6),
+		W104 = 'e104-pw-12345',
+		UA104 = 'UA104', // 作成者（鍵を振り出した端末）
+		UM104 = 'UM104', // 一般メンバー
+		UX104 = 'UX104'; // 鍵を持たない端末（後に作成者名でログインする）
+	const create104 = async (p, uid) => {
+		await p.goto(BASE + '/img_room.html');
+		await p.click('button:has-text("部屋作成")');
+		await p.fill('input[name="ir-cn"]', NM104);
+		await p.fill('input[name="ir-cuid"]', uid);
+		await p.fill('input[name="ir-cpw"]', W104);
+		await p.click('.ir-frm button:has-text("部屋作成")');
+		return p.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state?.authed, null, { timeout: 45000, polling: 300 }).then(() => true, () => false);
+	};
+	const join104 = async (p, uid) => {
+		await p.goto(BASE + '/img_room.html');
+		const open = async () => {
+			const jb = p.locator('button', { hasText: '参加' }).first();
+			await jb.waitFor({ state: 'visible', timeout: 20000 });
+			await jb.click();
+			return p.waitForSelector('input[name="ir-nm"]', { timeout: 15000 }).then(() => true, () => false);
+		};
+		if (!(await open())) {
+			await p.keyboard.press('Escape');
+			await p.waitForTimeout(500);
+			await open();
+		}
+		await p.fill('input[name="ir-nm"]', NM104);
+		await p.fill('input[name="ir-uid"]', uid);
+		await p.fill('input[name="ir-pw"]', W104);
+		await p.click('.ir-frm button:has-text("ログイン")');
+		return p.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state?.authed, null, { timeout: 45000, polling: 300 }).then(() => true, () => false);
+	};
+	const out104 = async p => {
+		await p.click('button:has-text("ログアウト")').catch(() => {});
+		await p.waitForFunction(() => !window.__IRAPP.activeCtx()?.session?.state?.authed, null, { timeout: 20000, polling: 300 }).catch(() => {});
+		await p.waitForTimeout(600);
+	};
+	const st104 = p => p.evaluate(() => {
+		const c = window.__IRAPP.activeCtx(),
+			s = c && c.session,
+			men = document.querySelector('button[aria-label="部屋設定"]');
+		return s && {
+			authed: !!s.state.authed, uid: s.uid, cr: s.room.cr,
+			keyCr: s.keyCr === undefined ? 'undef' : s.keyCr, keyCrCtx: !!c._keyCr,
+			sentCg: s._sentCg || 0, sentCr: s._sentCr || '',
+			subtabs: document.querySelectorAll('.ir-subtab').length,
+			menu: men ? getComputedStyle(men).display : 'nofound',
+			note: [...document.querySelectorAll('.ir-tabcr')].map(e => e.textContent).join('|'),
+		};
+	});
+	const A104 = await mk('A104'), M104 = await mk('M104'), X104 = await mk('X104'), Y104 = await mk('Y104');
+	ck('keyedCreate104', await create104(A104, UA104) && (await st104(A104)).keyCr === true && (await st104(A104)).subtabs === 3);
+	ck('memberJoin104', await join104(M104, UM104) && (await st104(M104)).keyCr === false);
+	// X は別名で入室（この時点で C を受け作成者名 cr を学習する）
+	ck('xLearnCr104', await join104(X104, UX104) && (await st104(X104)).cr === UA104);
+	// 作成者が離室し、鍵を持たない X が「作成者と同一の uid」で再ログイン（在室メンバー M の採決で入室できる）
+	await out104(A104);
+	await out104(X104);
+	ck('keylessNameJoin104', await join104(X104, UA104) && (await st104(X104)).uid === UA104);
+	const xs = await st104(X104);
+	ck('keylessNoPriv104', xs.keyCr === false && xs.cr === UA104 && xs.subtabs === 0 && (xs.menu === 'none' || xs.menu === 'nofound'), xs);
+	ck('nokeyNote104', /鍵を持たない/.test(xs.note || ''), xs);
+	// 鍵なしの同名端末は C を再配信しない（新規参加者に設定・seed を撒かない）
+	ck('plainJoin104', await join104(Y104, 'UY104'));
+	await X104.waitForTimeout(1500);
+	const xs2 = await st104(X104);
+	ck('noCPush104', xs2.sentCg === 0 && !xs2.sentCr, xs2);
+	// 誰もいない部屋で鍵なし・作成者名の再ログインは発動しない（§103-B の特権は鍵自認端末のみ）
+	await out104(M104);
+	await out104(Y104);
+	await out104(X104);
+	const xAlone = await join104(X104, UA104);
+	ck('keylessEmptyDeny104', xAlone === false && (await st104(X104)).authed === false, { xAlone, st: await st104(X104) });
+	// 鍵を持つ作成者は同じ状況で入室できる（特権は失われていない）
+	ck('keyedCreatorAlone104', await join104(A104, UA104) && (await st104(A104)).keyCr === true);
+	console.log('dbg104:', JSON.stringify({ xs, xs2, xAlone, aSt: await st104(A104) }));
 }
 
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));

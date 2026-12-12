@@ -60,11 +60,16 @@ $ npm run install-browser
 
 ```bash
 cd ../TMiniWebServerES
-node ./SampleServer.js start        # ポート 8080 で起動
+TMWS_MAX_CONN=256 node ./SampleServer.js start   # ポート 8080 で起動（v2.63 §104: 接続上限を引き上げる）
 curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/ws_chat2.html   # 200 が確認できれば OK
 ```
 
-> 誤ってリポジトリルートから起動すると `../wwwroot` が見つからず全ページ 404 になります。
+> 誤ってリポジトリルートから起動すると `../wwwroot` が見つからず全ページ 404 になります
+
+> **接続上限**: サーバーは既定で同時 WebSocket 接続を **10**（`TMWS_MAX_CONN` 未設定時）で打ち切り、超過分は**古い接続から
+> 閉じる**（`TMiniWebServerES.js` の `MAX_CONN`）。`img-spec` は 1 ページ 1 接続で 10 件を軽く超えるので、既定値のままでは
+> 在中メンバーの接続が随時切断され、採決相手が見えなくなって `keepAuthed40`/`normAuthed40` などが不安定になる
+> （v2.63 §104 の段階追加で顕在化）。テスト実行時は必ず `TMWS_MAX_CONN=256` 以上で起動すること。。
 
 ## テスト一覧と実行方法
 

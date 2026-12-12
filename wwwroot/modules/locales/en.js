@@ -34,6 +34,7 @@ export default {
 	'msg.conflict.blocked': 'Auto rejoin blocked: the room was recreated',
 	'msg.cr.proven': 'The room creator changed (verified with the room password)',
 	'msg.cr.unproven': 'A different creator claim was detected. It could not be verified with this room\'s password, so its settings were not adopted',
+	'lbl.cr.nokey': '(normal user: this device has no creator key)', // §104 creator-name login without the key
 	'msg.month.expire': 'Reached the UTC month boundary. Log in again with your password',
 	'msg.offline': 'Offline mode',
 	'msg.fetch.progress': 'Fetching {n}/{m}',

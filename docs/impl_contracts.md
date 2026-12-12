@@ -308,6 +308,15 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// §104 v2.63: 作成者特権は「room.cr==自 uid かつ鍵自認（keyCr）」でなければ発動しない（鍵なしで
+// 作成者名でログインした端末は一般参加者）。RoomSession.keyCr（既定 false＝fail-closed）と isCr() を
+// 用意し、login の作成者特権（§103-B）・updateSettings・新規参加者への C 再配信（§8.3）・§6.9 の競合
+// 押し付け検知を isCr() ゲート化。keyCr は RoomApp が _crSelfCheck（§57 strict self）結果を同期して
+// 立てる（openRoom / _creatorFlow / _paintSelf / crLearn / ログイン uid 変更時）。アプリ側の作成者 UI
+// （部屋設定メニュー・作成者専用サブタブ・pushC）は crSelf(ctx)。room レコードは ctx.room と同一参照を
+// 保ち in-place 更新する（参照差し替えでアプリ側の cr 判定が古い値を見るのを防ぐ）。cr 初学習で crLearn。
+// §104 付随: 参照共有化で room.cg が配信側に先読みされるため、自セッション反映 adoptConfig→_onC(p,self,force) は
+// force=true で cg 古いをスキップする（受信経路の cg 判定は不変）。パスワード再発行後の seed 反映（§98）に必須。
 // §103 v2.62: 作成者特権（room.json の cr==自 uid）は在室確認窓 CFG.CR_PROBE_MS(既定2500ms,0で無効) 後に発動。
 // login() の cc 判定で W を配信し _armProbe() が待機、O/J が届けば _armVoteTimer() で通常採決（§6.2）へ移る
 // （在室者が拒否権＝部屋名だけの takeover 入室を NOK で止める）。無応答時のみ _authOk（§96 と同じ終端判定）。

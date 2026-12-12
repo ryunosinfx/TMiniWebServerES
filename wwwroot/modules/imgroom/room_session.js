@@ -10,6 +10,9 @@
 // 発動前に CR_PROBE_MS の在室確認（W 配信）を行い、在室者が応答すれば採決で決着させる（部屋名だけの
 // takeover で在室者が弾かれるのを止める）。(A) cr を変える C は seed 知識証明 crat（§50 の del と並ぶ根拠）が
 // あの時だけ採用候補になり、証明なき宣言は room.json の cr を書き換えない。(C) crChange でアプリ側に通知。
+// v2.63 §104: 作成者特権は room.cr==自 uid だけでも発動しない。keyCr（RoomApp が §57 の鍵自認で設定、
+// 既定 false）と isCr() を追加し、login 特権・updateSettings・C 再配信・競合検知を鍵自認必須へ。room は
+// ctx.room と同一オブジェクトを共有したまま in-place 更新する（参照差し替えでアプリ側の判定が古くなる）
 import { Y, ef, T, F, N } from '../../Y.js';
 import { OPFS } from '../../OPFS.js';
 import { WSClient } from '../ws_client.js';
@@ -28,7 +31,11 @@ export class RoomSession {
 		if (!rid || !uid) throw new Error('room_session: rid/uid required');
 		this.rid = rid;
 		// 部屋設定（room.json と同形、§6.1）。pw/pwSalt はオーナーが OPFS からロードして上書き
-		this.room = Object.assign({ nm: '', pw: '', pwSalt: '', srvOn: F, cr: '', cg: 0, xorig: F, oa: [] }, room || {});
+		// v2.63 §104: room は RoomApp の ctx.room と同一オブジェクトとして共有する（参照を差し替えるとアプリ側の
+		// 作成者判定 ctx.room.cr が古い値を見ることになる）。既定値は in-place で埋める
+		const rd0 = { nm: '', pw: '', pwSalt: '', srvOn: F, cr: '', cg: 0, xorig: F, oa: [] };
+		this.room = room && typeof room === 'object' ? room : {};
+		for (const k in rd0) if (this.room[k] === undefined) this.room[k] = rd0[k];
 		this.uid = uid;
 		this.mode = MODES.includes(mode) ? mode : 'normal';
 		this.settings = settings; // AppSettings（静的クラス注入）
@@ -49,6 +56,7 @@ export class RoomSession {
 		this._ownerP = N; // オーナー就任解決 {res}（login 前の待ち合わせ）
 		this._cPend = N; // v2.61 §102: 受理した再作成後設定（cr/cg）。pw 証明ログイン時にのみ採用する
 		this._pwLogin = F; // v2.61 §102: pw 証明で競合を解除したセッション（以後の競合 C は強制ログアウトでなく採用）
+		this.keyCr = F; // v2.63 §104: この端末が部屋の作成者鍵（OPFS keys/<rid>.json）を持ち claim と厳格一致する（既定 false=鍵なし）。RoomApp.openRoom/_crApply/_paintSelf が設定する
 		this._sentCr = N; // v2.62 §103: seed 証明を算出済みの C の cr / cg と証明値（再計算を省き、再周知でも必ず同封する）
 		this._sentCg = 0;
 		this._sentAt = N;
@@ -115,9 +123,14 @@ export class RoomSession {
 		if (!this._owner) return Promise.resolve(this._hist || N);
 		return this._readHist();
 	}
+	// v2.63 §104: 作成者としての操作資格は room.cr==自 uid と鍵自認（keyCr）の両方。名前だけ一致する鍵なし端末は
+	// 通常ユーザー（isCr()=false）。keyCr は RoomApp が鍵+claim 検証後に設定し、未設定は false（fail-closed、§57 の self 判定と同一源）
+	isCr() {
+		return this.room.cr === this.uid && this.keyCr === T;
+	}
 	// 追加 API（契約外・報告済み）: 作成者専用の部屋設定更新。C を cg++ で broadcast + room.json 永続化（§8.3/§6.8/§6.6）
 	updateSettings(patch = {}) {
-		if (!this._owner || this.room.cr !== this.uid) return F;
+		if (!this._owner || !this.isCr()) return F; // v2.63 §104: 鍵なしの同名ログインでは部屋設定を書けない
 		const c = {
 			rid: this.rid,
 			pw: patch.pw !== undefined ? patch.pw : this._pw,
@@ -416,7 +429,8 @@ export class RoomSession {
 		// v2.62 §103: cr==uid は自 room.json の自己申告にすぎない（§6.9 の再作成・§96 の 0 票再作成で誰でも書ける）。
 		// 在室者がいる部屋で即座に通すと cg が進んで在室者を §6.9 で弾き、作成者を乗っ取れる（部屋名を知るだけ
 		// の第三者の takeover）。特権は CR_PROBE_MS の在室確認（W 配信）後にだけ発動させ、応答があれば採決に委ねる。
-		const cc = !this._st.participants.filter(x => x.uid !== this.uid).length && this.room.cr === this.uid && (!this._pw || s === this._pw);
+		// v2.63 §104: 作成者特権（cr==uid）は鍵自認端末限定。鍵なしで作成者名のログインは通常の採決経路（§6.2）へ回る
+		const cc = !this._st.participants.filter(x => x.uid !== this.uid).length && this.isCr() && (!this._pw || s === this._pw);
 		if (cc && !(this._crProbeMs() > 0)) { // CR_PROBE_MS=0 で従来動作（発動前特権）に戻す
 			this._pwSalt = sl;
 			await this._startWs(); // 作成者も ws 参加が必須（C/J/M の broadcast 経路。§8.3/§6.2）
@@ -471,7 +485,7 @@ export class RoomSession {
 	_recreateAuth(lg) {
 		if (lg.recreating || lg.got.size || !lg.pwGiven || this._cDiff || this.room.conflict) return F;
 		if (!this._pw || lg.seed !== this._pw) return F; // 証明不可（別 pw・別月の seed・未参加プロフィール）
-		if (this.room.cr === this.uid) return F; // 作成者特権で足りるケースは login 前半で処理済み
+		if (this.room.cr === this.uid) return F; // 作成者特権で足りるケースは login 前半で処理済み。v2.63 §104: 鍵なしで作成者名の端末も不可（名前の一致だけで再作成はできない）
 		if (this._st.participants.some(x => x.uid !== this.uid)) return F; // 在室者あり＝採決で決着させる
 		lg.recreating = T;
 		this._reCreate = T;
@@ -563,7 +577,7 @@ export class RoomSession {
 		this._emit('authFail', reason);
 		// §6.9 競合判定（後発ログイン）: 旧作成者の room.json と異なる設定の C を受理済みで採決 NOK →
 		// conflict:true 保存 + 「別の管理者が部屋を立ち上げているようです」（msg.conflict.blocked / msg.room.recreated）
-		if (this._cDiff && this.room.cr === this.uid) {
+		if (this._cDiff && this.isCr()) { // v2.63 §104: 競合の押し付け検知も鍵自認端末のみ
 			this._markConflict();
 			this._emit('conflict', { type: 'recreated', by: this.room.cr });
 		}
@@ -835,7 +849,7 @@ export class RoomSession {
 					const isNew = p.uid && !this._st.participants.some(x => x.uid === p.uid);
 					this._touchParticipant(p.uid, N, p.md);
 					this._histTouch(p.uid, T);
-					if (isNew && p.uid !== this.uid && this.room.cr === this.uid) this._sendC(); // 追加仕様: 新規参加者へ部屋設定(mx/srvOn 等)を再配信
+					if (isNew && p.uid !== this.uid && this.isCr()) this._sendC(); // v2.63 §104: 鍵なしの同名ログインは C を再配信しない // 追加仕様: 新規参加者へ部屋設定(mx/srvOn 等)を再配信
 					if (p.uid !== this.uid) { // 名乗り折返し（無条件）。再参加者は自 roster に残りするため isNew では拾えない（退避復帰 v1.3）。折返しは to 宛のみ処理でループなし
 						const rec = this._st.participants.find(x => x.uid === p.uid),
 							me = this._st.participants.find(x => x.uid === this.uid);
@@ -1004,15 +1018,20 @@ export class RoomSession {
 			return false;
 		}
 	}
-	async _onC(p, self = F) { // v2.23 §50: 移譲 del 検証のため async 化（最初の await まで同期実行は従来どおり）
+	async _onC(p, self = F, force = F) { // v2.23 §50: 移譲 del 検証のため async 化（最初の await まで同期実行は従来どおり）
 		if (p.rid && p.rid !== this.rid) return;
-		if (!(p.cg > (this.room.cg || 0))) return; // cg 古いは無視（§8.3）
+		// v2.63 §104: room レコードは RoomApp の ctx.room と同一オブジェクトなので、配信側が cg を先に進めても
+		// 自セッションへの反映（adoptConfig: §98）では cg 古いを理由に棄却しない（受信側の cg 判定は従来どおり）
+		if (!force && !(p.cg > (this.room.cg || 0))) return; // cg 古いは無視（§8.3）
 		if (!!p.xorig !== !!this.room.xorig) {
 			this.lastWarn = { type: 'xorig', cg: p.cg }; // 自己記録と異なる xorig の C は無視+警告（§6.6/§8.3）
 			return;
 		}
 		// cr 未学習（新規参加者の初 C）ならそのまま採用。cr 既知で不一致のみ §6.9 競合扱い
-		if (!this.room.cr && p.cr) this.room.cr = p.cr;
+		if (!this.room.cr && p.cr) {
+			this.room.cr = p.cr; // cr 未学習（新規参加者の初 C）ならそのまま採用
+			this._emit('crLearn', { cr: p.cr }); // v2.63 §104: 作成者名を知った時点で表記と鍵自認を描き直す（'cr' と違い移譲 Toast は出さない）
+		}
 		const sameCr = (p.cr || '') === (this.room.cr || '');
 		if (!sameCr && p.del && this.claimPk && await this._verifyDel(p)) { // v2.23 §50: 旧作成者鍵で署名された移譲 C は競合でなく採用
 			this.room.cr = p.cr;
@@ -1077,7 +1096,7 @@ export class RoomSession {
 	// ① 発行した新しい pw を作成者自身が採決で gate=pw と拒否する、② J 検知時の _sendC が古い seed を再周知して
 	// 採用済みのメンバーを戻す、③ §6.8 の srvOn 判定が自分の変更を知らない、となる（§98 実測）
 	adoptConfig(o) {
-		return this._onC(o, T);
+		return this._onC(o, T, T); // v2.63 §104: 自己反映は force（cg が進んでいても採用する）
 	}
 	// ---- 参加者表（J/B で更新・30h TTL なし=サーバ E/L 側で追跡、§9.12/§11.1 不在の表）----
 	_touchParticipant(uid, at = N, md = N) {
@@ -1112,7 +1131,10 @@ export class RoomSession {
 			if (ab && ab.byteLength) {
 				const o = JSON.parse(Y.u2s(ab));
 				if (o && typeof o === 'object') {
-					this.room = Object.assign({ nm: '', pw: '', pwSalt: '', srvOn: F, cr: '', cg: 0, xorig: F, oa: [], mx: 0 }, this.room, o);
+					// v2.63 §104: ctx.room と共有している参照を保つため in-place で上書きする（差し替え禁止）
+					const rd = { nm: '', pw: '', pwSalt: '', srvOn: F, cr: '', cg: 0, xorig: F, oa: [], mx: 0 };
+					for (const k in rd) if (this.room[k] === undefined) this.room[k] = rd[k];
+					Object.assign(this.room, o);
 					this._pw = this.room.pw || this._pw;
 					this._pwSalt = this.room.pwSalt || this._pwSalt;
 				}
