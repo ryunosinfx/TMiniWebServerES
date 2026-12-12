@@ -28,6 +28,7 @@ import { RoomCalendar } from './room_calendar.js';
 import { TagIndex } from './tag_index.js';
 import { ThumbPull } from './thumb_pull.js';
 import { TagSync } from './tag_sync.js';
+import { KeepAwake } from './keep_awake.js';
 
 const DAY = 86400000,
 	t = (k, p) => I18N.t(k, p);
@@ -87,6 +88,12 @@ export class RoomApp {
 		I18N.onChange = () => this.redraw(); // §11 言語変更で全 UI 即時再描画
 		this.setCssVars();
 		this.mkShell();
+		// v2.64 §105: 自動スリープ（ロック）抑止。ロゴ下に帯状の動画を置き、再生中の動画で使用中を示す。
+		// 動画だけ KA_ON（既定 true）で自動開始（ミュート autoplay は操作不要）。20kHz 以上のホワイトノイズは
+		// セッションごとに帯内のタップでのみ開始する（自動開始しない。周囲の動物に聞こえるため）。
+		this.ka = new KeepAwake({ t, cfg: this.cfg, onState: () => this.lblHdr() });
+		this.ka.mount(this.kaBand);
+		if (this.cfg.KA_ON !== false) this.ka.enable().catch(e => ef(e, 'room_app.ka.auto'));
 		if (this._lanWarn) {
 			Toast(this._lanWarn);
 			this._lanWarn = null;
@@ -377,6 +384,7 @@ export class RoomApp {
 	mkShell() {
 		const b = Vw.gB();
 		this.hd = Vw.div(b, { class: 'ir-hd' });
+		this.kaBand = Vw.div(b, { class: 'ir-kaband off' }); // v2.64 §105: ロゴ（ヘッダー）下の帯状動画
 		this.tabsEl = Vw.div(b, { class: 'ir-tabs' });
 		this.main = Vw.div(b, { class: 'ir-main' });
 		const e = (this.hdEls = {});
@@ -411,6 +419,8 @@ export class RoomApp {
 		Vw.click(e.tgs, () => this._tagSyncAsk(this.activeCtx()));
 		e.help = Vw.btn(this.hd, { class: 'ir-btn' }); // v2.27 §54: ヘルプ（アプリ名とバージョン）
 		Vw.click(e.help, () => this.helpForm());
+		e.ka = Vw.btn(this.hd, { class: 'ir-btn', 'data-act': 'ka' }); // v2.64 §105: スリープ抑止の帯 ON/OFF
+		Vw.click(e.ka, () => this.kaToggle());
 		e.logout = Vw.btn(this.hd, { class: 'ir-btn warn' }); // ログアウト
 		Vw.click(e.logout, () => this.logout(this.active));
 		this.lblHdr();
@@ -445,6 +455,20 @@ export class RoomApp {
 		Vw.sT(e.help, '?');
 		e.help.title = t('btn.help');
 		e.help.setAttribute('aria-label', t('btn.help'));
+		const kaOn = !!(this.ka && this.ka.on); // v2.64 §105: 帯の ON/OFF を絵文字と class で示す（語義は aria）
+		Vw.sT(e.ka, kaOn ? '🔆' : '🔅');
+		e.ka.title = t(kaOn ? 'btn.ka.on' : 'btn.ka');
+		e.ka.setAttribute('aria-label', t(kaOn ? 'btn.ka.on' : 'btn.ka'));
+		Vw.tC(e.ka, 'on', kaOn);
+	}
+	kaToggle() { // v2.64 §105: 帯（動画）だけの ON/OFF。超音波の開始は帯内のボタン（毎回明示）
+		if (!this.ka) return;
+		if (this.ka.on) {
+			this.ka.disable();
+			Toast(t('msg.ka.off'));
+			return;
+		}
+		this.ka.enable().then(() => Toast(t('msg.ka.on'))).catch(e => ef(e, 'room_app.kaToggle'));
 	}
 	setLang(v) { // §5.2: LANG 保存 + I18N 切替（onChange→redraw）
 		AppSettings.set('LANG', v).catch(e => ef(e, 'room_app.lang'));
@@ -2965,6 +2989,8 @@ export class RoomApp {
 		const box = this.dlg(t('btn.help'));
 		Vw.add(box, 'div', { class: 'ir-helpname', text: IR.APP_NAME });
 		Vw.add(box, 'div', { class: 'ir-mut', text: t('lbl.help.ver') + ' ' + IR.APP_VER });
+		Vw.add(box, 'h4').textContent = t('ka.sec'); // v2.64 §105: スリープ抑止の解説（手段と限界を明記）
+		Vw.add(box, 'div', { class: 'ir-mut' }).textContent = t('ka.help');
 	}
 
 	viewCfgForm() {

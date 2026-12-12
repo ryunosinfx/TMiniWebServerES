@@ -308,6 +308,16 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// §105 v2.64: 自動スリープ抑止は modules/imgroom/keep_awake.js（KeepAwake）に集約。RoomApp は
+// ロゴ（.ir-hd）直下へ .ir-kaband を差し、ヘッダーボタン data-act="ka"（🔅/🔆）で kaToggle() を呼ぶだけ。
+// 契約: mount(el) → enable()（帯+ループ動画。Wake Lock があれば wake/wake+video、無ければ video、
+// captureStream/MediaRecorder 非対応は canvas にフォールバックし mode に出す）/ startUs()（20kHz 以上の
+// ホワイトノイズ。**セッションごとに明示タップでのみ呼ぶ。自動開始しない**。resume() は 1.5s で打ち切り、
+// 出力できない環境は us=false + warn を帯に正直に表示）/ disable()（帯・動画・超音波・Wake Lock を全部停止）/
+// measure()（≥20kHz と ≤10kHz の平均 dB と差。実測で帯域を検証するためテストが読む）。
+// 値の契約: KA_GAIN は kaGain() で 0〜0.06、KA_HZ は kaHz() で 20000 未満へ下げない（可聴域にしない）。
+// visibilitychange で非表示中は動画・超音波とも停止し、可視復帰時に動画と Wake Lock を再取得、
+// 明示開始済みの超音波（_usWant）だけ再開する。設定 KA_ON=false では起動時に帯を自動で出さない。
 // §104 v2.63: 作成者特権は「room.cr==自 uid かつ鍵自認（keyCr）」でなければ発動しない（鍵なしで
 // 作成者名でログインした端末は一般参加者）。RoomSession.keyCr（既定 false＝fail-closed）と isCr() を
 // 用意し、login の作成者特権（§103-B）・updateSettings・新規参加者への C 再配信（§8.3）・§6.9 の競合

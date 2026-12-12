@@ -268,6 +268,29 @@ const t86 = await p.evaluate(() => {
 ck('tallModalFits', t86.boxBottom <= t86.vh + 1 && t86.rowBottom <= t86.vh + 1 && t86.ih >= 100 && t86.ih < t86.nh && t86.modeFit, JSON.stringify(t86));
 await shot('img_mob_10_tall86.png');
 await p.click('.ir-mclose');
+// ---- v2.64 §105: 狭い画面でもスリープ抑止の帯が破綻しない（状態行が折り返せば帯自身が伸びる）----
+const kb = await p.evaluate(() => {
+	const b = document.querySelector('.ir-kaband');
+	if (!b) return null;
+	const r = b.getBoundingClientRect(),
+		h = document.querySelector('.ir-hd').getBoundingClientRect();
+	const over = [...b.querySelectorAll('.ir-kastat > *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1).length;
+	const v = b.querySelector('.ir-kavid');
+	return {
+		off: b.classList.contains('off'),
+		top: Math.round(r.top),
+		hdBottom: Math.round(h.bottom),
+		h: Math.round(r.height),
+		w: Math.round(r.width),
+		over,
+		txt: (b.textContent || '').replace(/\s+/g, ' '),
+		vid: !!v && !v.paused && v.readyState >= 2,
+	};
+});
+ck('kaBandMobile', !!kb && !kb.off && kb.top >= kb.hdBottom - 1 && kb.w >= 380 && kb.h >= 46, JSON.stringify(kb));
+ck('kaBandNoClip', !!kb && kb.over === 0 && kb.txt.includes('画面維持') && kb.txt.includes('超音波'), kb ? kb.txt.slice(0, 96) : 'noband');
+ck('kaBandVideoMobile', !!kb && kb.vid, JSON.stringify(kb));
+await shot('img_mob_11_keepband.png');
 ck('noPageErrors', errors.length === 0, errors.slice(0, 3).join(' | '));
 if (fails.length) {
 	console.log('MOBILE FAIL:', fails.join(','));

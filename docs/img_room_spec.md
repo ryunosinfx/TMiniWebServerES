@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.63
+- ステータス: ドラフト v2.64
 - 日付: 2026-12-12
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -134,6 +134,7 @@ wwwroot/
 | modules/locales/ja.js, en.js | 言語パック（`export default { キー: 文言 }` の平文辞書。テンプレは `{param}` 書式） | `default`（辞書） | — | 共用（アプリ固有キーは `modules/imgroom/locales/` に追加定義可、マージ順序: 共通→アプリ） |
 | modules/imgroom/ir_const.js | ImageRoom 定数: `CFG` 既定値（§11）、ir 種別文字列、ストレージ相対パス | `CFG`,`IR` | — | imgroom 固有 |
 | modules/imgroom/room_app.js | アプリ エントリ: タブ管理・ヘッダー（使用量/モード/ゴミ箱/一括DL）・画面配線 | `RoomApp` | modules/*（共用群）, imgroom/* | imgroom 固有 |
+| modules/imgroom/keep_awake.js | 自動スリープ抑止（§105）: ロゴ下の帯状ループ動画（canvas→MediaRecorder）と 20kHz 以上のホワイトノイズ、Wake Lock 併用。状態は帯に常時表示し、超音波は毎回タップでのみ開始 |
 | modules/imgroom/ir_protocol.js | ir フレーム（`W/O/C/J/B/M/S/T/Q/H/A/G/X`）生成・受信判別・ページ分割 | `Protocol` | ir_const.js, Y.js | imgroom 固有 |
 | modules/imgroom/room_session.js | 部屋セッション: 認証（auth_challenge 使用）・参加者表（`J`/`B`）・manifest gen・`C` 整合・スロットル（30s+jitter）・**プロファイル単一セッション**（所有者タブ/ミラータブ、§9.12）・履歴（history.json）・**UTC 月境界失効タイマ**（§6.7）・`srvOn` 監視で強制ログアウト（§6.8）・`C` 競合検知で強制ログアウト/`conflict` 記録（§6.9） | `RoomSession` | ws_client.js, auth_challenge.js, ir_protocol.js, store_tx.js | imgroom 固有 |
 | modules/imgroom/sheet_room.js | 部屋×投稿者シート: 生成（img_proc）・差分交換（p2p_file）・h10 検証保存（hash_store） | `SheetRoom` | img_proc.js, p2p_file.js, hash_store.js | imgroom 固有 |
@@ -214,6 +215,9 @@ wwwroot/
   - **OPFS 使用量表示**: ローカル保持バイト数の合計（bodies + meta + sheet）を human readable 表示。画像保持の変化ごとに更新（§9.11）
   - **モード切替トグルスイッチ**: 通常モード ⇄ 同期モード（アクティブタブの部屋に適用、§9.9。サーバーモードでは非表示/無効で、解除にはログアウト要、§5.7）
   - **言語セレクト**（`auto`/日本語/English）: 変更で `LANG` 設定保存（store_tx 経由）+ 全 UI 即時再描画（§2.2 i18n）
+  - **🔆 スリープ抑止ボタン**（v2.64 §105）: ロゴ直下の帯（ループ動画）と 20kHz 以上のホワイトノイズで
+    端末の自動スリープを抑止する ON/OFF。ON 中は帯に状態（`画面維持: ON`・採用手段・超音波の出力状態と
+    音量・注意書き・OFF ボタン）を常時表示する。超音波の出力開始は毎回この画面のタップを要する
   - **ゴミ箱アイコン**: ゴミ箱ビューを開く（§5.6）/ **一括 DL ボタン**: 部屋の画像を ZIP 一括ダウンロード（§9.10）
 - 各部屋タブの内容:
   - 参加者バー（userId + 保持画像数。参加/退出のリアルタイム表示）
@@ -651,6 +655,9 @@ msg  ≒ 11.0 KB
 | `LANG` | `auto` | UI 表示言語（`auto` = navigator.language、対応外は `en`。最低 `ja`/`en`、§2.2 i18n）。変更で全 UI 即時再描画 |
 | `AUTODL.<rid>` | false | サーバーモードの自動ダウンロード ON/OFF（§5.7。サーバーモードでのみ有効） |
 | `QR_SIZE_PX` / `QR_CORRECT_LEVEL` | 256 / H | QR 生成サイズと誤り訂正レベル（`qrcode.es.min.js`、§6.4） |
+| `KA_ON` | true | 起動時にロゴ下の帯（ループ動画）を自動で出すか（§105。false ではヘッダー 🔅 でのみ ON） |
+| `KA_GAIN` | 0.02 | 超音波ホワイトノイズの利得（**0〜0.06 に clamp**。上限超過の指定は 0.06 に寄せる） |
+| `KA_HZ` | 20000 | ノイズの通過帯域の下限 Hz。**20000 未満の指定は受け付けない**（可聴域へ下げない）（§105 |
 | `QR_VERIFY_RETRY` | 8 | QR 復号検証ループの最大再エンコード回数（スペース付与、§6.4） |
 
 **app_state.json（ユーザー設定ではない自動更新状態）**
@@ -1306,7 +1313,7 @@ ponta 側を**強制再読込**したうえで再試行するとコンソール�
 ### v2.11 の変更（クライアントのみ）
 - `AuthChallenge.seed(password, ridB64U, salt, rounds)` → **`H.d(password + '|' + ridB64U + '|' + salt, rounds)`**。呼び出し 3 箇所（doCreate / 再発行 / `_seedOf`）から `location.origin` 引数を削除。
 - オリジン統制は **§6.2 検証 2 のみ**（xorig=false → 各メンバーの自オリジン 1 個、xorig=true → oa に列挙されたオリジンの ho/hor と一致）。これで §6.6 の記述どおり **xorig=true + oa 登録の部屋では別オリジン参加が成立**し、xorig=false は従来どおり別オリジンを拒否。
-- **互換性（破壊的）**: v2.10 以前の seed（origin 込み）を保管する既存部屋は、v2.11 クライアントと一致しない。対処は (a) 作成者が**パスワード発行**（新 seed 生成・C 配信で全成员更新）するか、(b) 部屋を作り直す。**自動マイグレーションは持たない**（§15.9 のサーバー不変方針の下、保管 seed からの式変換は平文不在で不可）。
+- **互換性（破壊的）**: v2.10 以前の seed（origin 込み）を保管する既存部屋は、v2.11 クライアントと一致しない。対処は (a) 作成者が**パスワード発行**（新 seed 生成・C 配信で全メンバー更新）するか、(b) 部屋を作り直す。**自動マイグレーションは持たない**（§15.9 のサーバー不変方針の下、保管 seed からの式変換は平文不在で不可）。
 - **解決確認（2026-11-13 00:2x、20261112e.log）**： e.log の at は新旧どちらの seed 式でも c.log 三点セットから再現できず、**試行されていた「部屋名+パスワード」が投票者（ponta）の Pages 側部屋のものでない**と確定（ローカル URL 発と同 Pages URL 発は同名でも別部屋・別パスワード。OPFS はブラウザ×URL 単位）。以後の手順で接続成功：**両端末を同一の Pages URL で強制再読込 → 片方が新規名で部屋作成 → もう片方がアプリの「QR 読取」で作成者の認証 QR をスキャン（部屋名+パスワード自動入力）→ 採決通過で入室**。人的な取り違えを構造的に排除する経路として推奨。
 - **seedV 版印（20261112d.log の運用観察で追加）**: OPFS の room.json はクライアント更新で書き換わらないため、更新前クライアントが作った部屋の seed（旧式）が残り `gate=pw` で失敗する事例を確認。以後の保存（`_saveRoom`/`pushC`）は **`seedV: 2`** を刻み、ログイン時 `room.pw` あり & `seedV !== 2` ならトースト `msg.seed.legacy`（単独入室→パスワード発行→新パスワードで参加、の案内）を表示。既存の旧 room.json は自動検出・案内のみで自動変換しない（平文不在で変換不能のため）。
 
@@ -1419,13 +1426,13 @@ ponta 側を**強制再読込**したうえで再試行するとコンソール�
 
 - **meta.tg（§7.1 拡張）**: 画像メタに `tg: string[]`（正規化=制御空白潰し・trim・32 字、1 画像 16 個上限、重複不可）。共有時は既定なし（キー省略）。M フレームの manifest エントリ（`sheet_room.mPages`）にも `tg` を同載し、**既存画像のタグ編集も M で周知**する。受信側 `room_app._ingestMeta` は **tg を union マージ**（加算のみ。削除は v1 非対象、§15 に記録）。`collection.setTags/mergeTags` が meta と manifest エントリの tg を同期し**全書き**（差分行方式のため）＋ emit。タグのみの変更はシート差分に出ないため、編集後は `sheet.rebuild → broadcastMNow()` で **M 全周知を強制**（§9.4 の gen 機構再利用）。
 - **部屋一括管理ファイル**: OPFS の実ファイル **`tagreg/<rid>.json`**（`{ver:1, ts, tags:[{t, last, n}]}`、500 件上限で last 古い順に切断）。`last`=最終使用（付与またはクラウドクリックで更新）、`n`=使用回数。`RoomApp._regLoad/_regSave/_tagReg` でメモリキャッシュ（ctx.rid 毎 Map）。
-- **同期フレーム `g`（§8.2 拡張）**: `IR.TG='g'`。**ir は 1 文字規約**（`Protocol.parse` が `ir.length!==1` で破棄—2 文字 'TG' は全経路で静默 dropout した教訓）。形式: `{ir:'g', uid, to?, q:1}`（照会）/ `{ir:'g', uid, to?, reg:{tags:[…]}}`（一括配布）。認証後（データ系ケースグループへ合流）。**編集時に announce（無宛 reg 一括）で即反映**、**同期（authOk 後 1.5–3s 遅延）にいずれか成员へ q 照会**して不足分を取得、**加算マージ**（t 単位で last=max・n=max）で自分の配下ファイルへ追記（§要求「不足がアレば自分の配下ファイルに追加」）。`to` 付きは自宛のみ処理→ループなし（応答は q なし reg、announce 受信側は再送しない）。
+- **同期フレーム `g`（§8.2 拡張）**: `IR.TG='g'`。**ir は 1 文字規約**（`Protocol.parse` が `ir.length!==1` で破棄—2 文字 'TG' は全経路で静默 dropout した教訓）。形式: `{ir:'g', uid, to?, q:1}`（照会）/ `{ir:'g', uid, to?, reg:{tags:[…]}}`（一括配布）。認証後（データ系ケースグループへ合流）。**編集時に announce（無宛 reg 一括）で即反映**、**同期（authOk 後 1.5–3s 遅延）にいずれかメンバーへ q 照会**して不足分を取得、**加算マージ**（t 単位で last=max・n=max）で自分の配下ファイルへ追記（§要求「不足がアレば自分の配下ファイルに追加」）。`to` 付きは自宛のみ処理→ループなし（応答は q なし reg、announce 受信側は再送しない）。
 - **詳細画面（ビューア §43 併設）タグ行**: meta3 内に `タグ` 行＋現タグ chips（`.ir-tgchip`）＋入力欄（`.ir-tgin` maxlength 32）＋追加ボタン（`.ir-tgadd`、Enter でも可）。ゴミ箱項目は編集不可（chips 表示のみ）。追加→`_tagAdd`（正規化・上限 16 で Toast）→ setTags→rebuild+broadcastMNow→`_tagTouch`→announce→即再描画。
 - **タグクラウド（同画面下 2 行）**: 下段 `.ir-tgrecent` = 登録表の**直近使用順 10 個**ボタン（`.ir-tgbtn`、クリックで即追加）。上段 `.ir-tgfilt` = **11 個目以降**を入力部分一致（大小無視）で絞り込み**10 個まで**（入力中は常時再計算、`_tagCloudRep` で TG 受信時も更新）。
 
 ### テスト（「SPEC OK」）
 - `tgOwnItem`/`tgInputShown`/`tgChip`/`tgMeta`/`tgCloudRecent`（下段に即出現）/ `tgPropB`（M 強制周知で B の meta.tg に union）/ `tgRegK1`（announce→K1 の登録表に不足分追加）/ `tgRegFileK1`（K1 の OPFS `tagreg/<rid>.json` へ永続、`import('/OPFS.js')` の `OPFS.isEf/r` で照会）/ `tgChipB`,`tgSameItem`（B が同一画像で chips 確認）/ `tgNoDup`（クラウド再クリックで重複付与なし）/ `tgPropA`（B 編集→A へ逆伝播）/ `tgFilter10`（残り 22 候補の部分一致→10 個上限）。
-- 教訓: ①**サーバー機でも他成员投稿の本文は初回 P2P 取得で遅延/失敗し得る**ため、ビューア系テストは**自己所有項目**基準で開く（A の最新=.ir-thumb 先頭が他成员投稿で 20s 開かない事故）。②`Playwright で同一ブラウザの別ページは別 browser.newContext()` で初めて storage 分離（既定 newPage 共有だと StoreTX オーナー争いでミラーになり、OPFS 同一のため**伝播テストが全滅の偽陽性/偽陰性**になる—再現スクリプトは必ず context 分離）。
+- 教訓: ①**サーバー機でも他メンバー投稿の本文は初回 P2P 取得で遅延/失敗し得る**ため、ビューア系テストは**自己所有項目**基準で開く（A の最新=.ir-thumb 先頭が他メンバー投稿で 20s 開かない事故）。②`Playwright で同一ブラウザの別ページは別 browser.newContext()` で初めて storage 分離（既定 newPage 共有だと StoreTX オーナー争いでミラーになり、OPFS 同一のため**伝播テストが全滅の偽陽性/偽陰性**になる—再現スクリプトは必ず context 分離）。
 
 ## 47. 追加仕様 v2.20: 部屋作成者の鍵署名（作成者不明状態の解消・QR/URL アンカー配布）
 要求（2026-11-15）: 部屋作成者が誰かわからない状態が出る。作成者は**秘密鍵＆公開鍵ペアを OPFS に部屋単位で作成**し、**部屋名+自分の参加者名+作成時間(JS UNIXTIME) の JSON 文字列の SHA256 ハッシュへの署名**（BASE64URL）を、作成時間・作成者・公開鍵 BASE64URL とともに**パスワード QR コードの URL のアンカーに埋め込む**。画面側は它を認識して**データと署名の一致チェック**を行う。作成者認識は**署名を再作成して一致**したことで作成者とみなして作動させる。
@@ -2755,8 +2762,83 @@ APP_VER 2.42。
   `room.cr == 自 uid` だけで部屋設定メニューが出ていた。§104 では鍵自認が必須なので、こうした部屋の作成者メニューは
   鍵を振り直す（§6.9 の部屋作り直し。作れば新しい鍵と claim が発行される）まで出ない。
   鍵を失った作成者は自機では再発行・設定変更ができず、§6.9 の部屋作り直しで新しい鍵を振り直す運用になる
-  （作り直し後は §103 の `crat` が seed 一致で通れば在室成员もそのまま追従する）。`keyCr` は `RoomApp` が設定する値で、
+  （作り直し後は §103 の `crat` が seed 一致で通れば在室メンバーもそのまま追従する）。`keyCr` は `RoomApp` が設定する値で、
   `RoomSession` 単体（room_app 経由でない利用）では鍵検証しないため特権は発動しない（fail-closed 側の安全域）。
   また名前空間そのものは認証しないので、seed を知る端末が「別名の一般参加者」として入室する行為は §6.2 の採決でしか
   制御されない（作成者資格の判定は uid ではなく鍵、という位置づけ）。
 
+## §105（v2.64）: ロゴ下の帯状動画と 20kHz 以上のホワイトノイズでスマホの自動スリープを抑止する
+
+**要求**: 「スマホのロック回避用に ImageRoom のロゴの下に帯状の動画をつける。小さな音量で 20kHz 以上の
+音域のホワイトノイズを入れる」。
+
+**設計方針（抑止の手段は正直に選別する）**:
+1. **対応端末では Wake Lock API を先に使う**（`navigator.wakeLock.request('screen')`）。iOS Safari など未対応
+   端末向けの代替が「再生中の動画 + 音声出力」で、効果は端末依存の **best-effort**。端末の生体/PIN
+   ロック解除を回避する機能ではなく、**アプリを見ている間の自動スリープ**を抑止する機能である。
+2. **帯そのものが ON の可視インジケーター**である。帯の状態行に `画面維持: ON`、採用手段（`wake` /
+   `wake+video` / `video` / `canvas`）、超音波の出力状態と音量、OFF ボタン、注意書きを常時表示する。
+3. **超音波はセッションごとに明示タップでのみ開始**する（自動開始しない。`KA_ON` の自動開始は動画のみ）。
+4. **タブが非表示のあいだは動画・音声とも停止**し、可視復帰時に動画再生と Wake Lock 再取得、および
+   **明示開始済みの超音波だけ**を再開する（ポケットの中で超音波を出し続けない）。
+5. **値は clamp する**: 音量は 0.06（約 −24 dBFS）超え不可、通過帯域の下限は 20000Hz 未満の指定を
+   受け付けない（可聴域へ下げられない）。
+
+**実装**:
+- `modules/imgroom/keep_awake.js`（新規）: `KeepAwake`。帯 `.ir-kaband`（既定 46px）に キャンバス 640×96 と
+  `<video muted loop playsinline>` を置き、`canvas.captureStream(10)` + `MediaRecorder`（既定 2.0 秒）で
+  **キャンバス自身をループ動画化して再生**する。描画周期を録画長と同一（2.0 秒）にして継ぎ目の見えない
+  ループにし、録画完了後はキャンバス描画を止めて帯の負荷を下げる。非対応環境ではキャンバス表示に落ち、
+  手段を `canvas` と表示して「抑止の効果は期待できない」ことを明示する。
+- 超音波: `AudioBufferSourceNode`（0.5 秒のホワイトノイズをループ）→ **highpass × 2（f = KA_HZ、Q = 0.707）**
+  → `GainNode` → destination。分岐に `AnalyserNode`（fftSize 2048）を繋ぎ、`measure()` が 20kHz 以上の平均 dB と
+  10kHz 以下の平均 dB およびその差を返す（推定でなく実測で超音域であることを示す）。
+- **音声出力を開始できない環境を隠さない**: `resume()` は 1.5 秒で打ち切り、`state !== 'running'` の場合は
+  回路を作るが `us = false` とし、帯に「この環境では音声出力を開始できませんでした（動画のみで維持）」を
+  出す（headless Firefox 等は実際にこの経路を通る）。
+- ヘッダーに 🔅/🔆 ボタン（`data-act="ka"`）。ON/OFF は絵文字と `.on` クラスで示し、語義は title/aria に入れる。
+  `KA_ON=false` では起動時に帯を自動で出さない。
+- 音量スライダー（0〜100 → 0〜`KA_GAIN_MAX`）は即時 `gain.gain` に反映し `KA_GAIN` として永続化する。
+- CSS: `.ir-kaband`（`off` クラスで非表示）/ `.ir-kacv` / `.ir-kavid` / `.ir-kastat` / `.ir-kab` / `.ir-kavol`。
+
+**実測効果**（`_tmp105run` を両エンジンで実行、いずれも全検査 true）:
+- Chromium: 帯はヘッダー直下に幅一致で表示され、ループ動画は `readyState ≥ 2 && !paused && loop && muted`
+  で再生。超音波は **20kHz 以上の平均 −93.6dB / 10kHz 以下の平均 −186.1dB（差 92.5dB）**（`sr=48000`、
+  `gain=0.02`）で、帯域が超音域だけであることが実測で確認できた。ヘッダー OFF で帯・動画・超音波がすべて
+  停止し、`off` クラスで非表示になり、再度 ON で復活する。
+- 実機相当（`img-mobile` の 390×844・mobile モード）: 帯はヘッダー直下（`top == ヘッダー下端`）に幅 390px、
+  状態行が折り返して**高さ 99px まで伸び**、はみ出す要素は 0（`over: 0`）。注意書きも切れない。この環境では
+  Wake Lock が `NotAllowedError` で却下され、手段表示は `video (no NotAllowedError)` になる（却下は例外として
+  console に出さず、帯にだけ出す。`img-scale` の `noPageErrors` を汚さない）。
+- Firefox（headless）: 音声デバイスがないため `resume()` が解決せず `us=false` + 注意表示（＝動画のみ維持）。
+  回路自体（highpass×2 / 20kHz / gain clamp）は同じ形で構成される。帯とループ動画は Chromium と同様に動作した。
+
+**テスト**（`img-spec` §105、17 検査）: `bandAuto105`（帯が自動表示）/ `bandUnderLogo105`（ヘッダー直下・
+幅一致・高さ 20px 超）/ `bandOnLabel105`（ON 表記）/ `usNotAuto105`（起動時に超音波は出ていない）/
+`loopVideoPlay105`（再生中・loop・muted）/ `kaGraph105`（highpass×2・20kHz 以上・gain ≤ 0.06）/
+`usAudible105`（出力できる環境では実測差 ≥15dB、できない環境では注意表示）/ `usBand105` /
+`gainClamp105`（スライダー 100%でも gain ≤ 0.06）/ `hzClamp105`（8000Hz 指定でも 20000Hz 以上）/
+`hiddenStops105`（非表示で回路を降ろし動画が停止）/ `visibleResumes105`（復帰で再開）/ `disableStops105` /
+`reEnable105`（OFF→ON で帯が再び動く）/ `gainPersist105`（音量の永続化）/ `noAutoUsReload105`（再読込でも
+超音波は自動開始しない）/ `kaOffCfg105`（`KA_ON=false` で帯を出さない）。`img-mobile` には狭い画面の検査を
+3 件追加: `kaBandMobile`（ヘッダー直下・幅一致・高さ 46px 以上）/ `kaBandNoClip`（折り返しで要素が画面外に
+はみ出さない。`画面維持` と `超音波` の表記が残る）/ `kaBandVideoMobile`（モバイルでもループ動画が再生中）。
+
+**注意（既知）**:
+- 20kHz 以上の音は**人の耳にはほぼ聞こえないが、犬・猫などには聞こえる**。「音を出さない」設定ではなく
+  「人間に聞こえない音を出す」設定なので、出力の開始と停止はこの画面の操作を毎回必要とし、状態は帯に
+  常時表示する。他人の端末・共有端末で自動的に有効化する経路はない（`KA_ON` が自動で出すのは動画だけ）。
+- 多くのスマホスピーカーは 18〜20kHz 付近で大きく減衰するため、**超音波は実際の音としてほとんど放射
+  されない**。抑止に効くのは「音声出力がアクティブ」という OS 側の状態であり、音量を下げれば放射も減る
+  （安全側と効果のトレードオフ。既定 0.02 はその中間）。
+- 電池消耗は増える（キャンバス描画 → 動画ループ + 音声出力）。非表示タブでは必ず停止する。
+- `canvas.captureStream` / `MediaRecorder` 非対応では帯はキャンバス表示のみ（手段 `canvas`）で、スリープ
+  抑止の効果は期待できない。その旨を帯に出す。
+- Wake Lock はタブ非表示時にブラウザが自動解放するため復帰時に再取得する。OS 側スリープ設定や省電力
+  モードには勝てないことがある（best-effort）。
+- **LAN 直結の `http://` では Wake Lock は使えない**（非安全コンテキストでは `navigator.wakeLock` が存在
+  しない。安全コンテキスト = https または `localhost`/`127.0.0.1`）。§85 の Caddy 併用などで `https://` で
+  読めば Wake Lock も併用される（手段表示が `wake+video` になる）。§105 の帯（動画）と超音波は
+  安全コンテキストでなくても動く、という階層になっている。 実測（Chromium）: `http://127.0.0.1:8080` は `isSecureContext=true`・`navigator.wakeLock` あり（headless では
+ 却下されて `wakeErr=NotAllowedError` → 手段 `video`）、`http://192.168.2.14:8080` は `isSecureContext=false`・
+ `navigator.wakeLock` 無し（`wakeErr` は空で手段 `video`）。いずれの環境でも帯のループ動画は再生する。

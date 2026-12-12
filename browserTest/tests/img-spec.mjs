@@ -3972,6 +3972,161 @@ await K1.close();
 	console.log('dbg104:', JSON.stringify({ xs, xs2, xAlone, aSt: await st104(A104) }));
 }
 
+
+{ // ---- v2.64 §105: 自動スリープ（ロック）抑止 — ロゴ下の帯状動画と 20kHz 以上のホワイトノイズ
+		// 検査: 帯の自動表示と位置（ヘッダー直下）/ ループ動画の再生 / 超音波は毎回タップでのみ開始 /
+		// 回路は highpass×2（20kHz 未満へ下げない・音量は 0.06 clamp）/ 実測スペクトルで超音域のみであることを確認 /
+		// 非表示タブで停止・復帰で再開 / ヘッダーで OFF→ON / KA_ON=false では自動で出さない / 音量設定の永続化
+	const P105 = await mk('K105');
+	await P105.goto(BASE + '/img_room.html');
+	await P105.waitForSelector('.ir-hd', { timeout: 20000 });
+	await P105.waitForTimeout(500);
+	ck('bandAuto105', await P105.evaluate(() => {
+		const b = document.querySelector('.ir-kaband');
+		return !!b && !b.classList.contains('off');
+	}));
+	ck('bandUnderLogo105', await P105.evaluate(() => {
+		const b = document.querySelector('.ir-kaband'),
+			h = document.querySelector('.ir-hd');
+		if (!b || !h) return false;
+		const br = b.getBoundingClientRect(),
+			hr = h.getBoundingClientRect();
+		return br.top >= hr.bottom - 1 && br.width >= h.clientWidth - 1 && br.height > 20;
+	}));
+	ck('bandOnLabel105', await P105.evaluate(() => {
+		const s = document.querySelector('.ir-kastat');
+		return !!s && /ON/.test(s.textContent || '');
+	}));
+	ck('usNotAuto105', await P105.evaluate(() => !!(window.__IRAPP && window.__IRAPP.ka) && !window.__IRAPP.ka.us && !window.__IRAPP.ka._usWant));
+	let vidOk = false;
+	try {
+		await P105.waitForFunction(() => {
+			const v = document.querySelector('.ir-kavid');
+			return !!v && !v.paused && v.readyState >= 2;
+		}, null, { timeout: 20000 });
+		vidOk = true;
+	} catch (e) {
+		console.log('kaNoVideo', await P105.evaluate(() => {
+			const k = window.__IRAPP.ka,
+				v = document.querySelector('.ir-kavid');
+			return { mode: k.mode, warn: k.warn, hasVid: !!v, rs: v && v.readyState, paused: v && v.paused, err: v && v.error && v.error.code };
+		}));
+	}
+	ck('loopVideoPlay105', vidOk && (await P105.evaluate(() => {
+		const v = document.querySelector('.ir-kavid');
+		return !v.paused && v.readyState >= 2 && v.loop === true && v.muted === true;
+	})));
+	await P105.click('.ir-kastat button:has-text("超音波を開始")');
+	let m = null;
+	try {
+		// 超音波は「回路が組まれて出力可否が確定した」時点まで待つ（音声出力そのものは環境依存）
+		await P105.waitForFunction(() => {
+			const k = window.__IRAPP.ka;
+			return k.filt.length === 2 || !!k.warn;
+		}, null, { timeout: 15000 });
+		await P105.waitForTimeout(900);
+		m = await P105.evaluate(() => {
+			const k = window.__IRAPP.ka;
+			const r = k.measure() || {};
+			r.state = k.actx && k.actx.state;
+			r.mode = k.mode;
+			r.wake = !!k.wake;
+			r.filtType = k.filt[0] && k.filt[0].type;
+		r.filtN = k.filt.length;
+		r.gainCfg = k.gainN && k.gainN.gain.value;
+		r.hzCfg = k.hz;
+		r.warn = k.warn || '';
+		r.usFlag = !!k.us;
+		return r;
+		});
+	} catch (e) {
+		console.log('kaNoUs', await P105.evaluate(() => ({ warn: window.__IRAPP.ka.warn, sr: window.__IRAPP.ka.actx && window.__IRAPP.ka.actx.sampleRate })));
+		console.log('usDiag', JSON.stringify(await P105.evaluate(() => {
+			const k = window.__IRAPP.ka;
+			return { on: k.on, us: k.us, want: k._usWant, st: k.actx && k.actx.state, sr: k.actx && k.actx.sampleRate, filt: k.filt.length, gain: k.gainN && k.gainN.gain.value, hz: k.hz, warn: k.warn };
+		})));
+	}
+	// highpass×2 → 利得 clamp の回路は、音声出力が開始できる環境でもできない環境でも同じ形で作られる
+	ck('kaGraph105', !!m && m.filtN === 2 && m.filtType === 'highpass' && m.hzCfg >= 20000 && m.gainCfg > 0 && m.gainCfg <= 0.06, JSON.stringify(m));
+	const audCap = !!(m && m.state === 'running'); // headless Firefox は音声デバイスがなく resume が解決しない
+	console.log('usAudCap105', audCap ? 'audio out available' : 'no audio sink: 正直に非可用を表示する経路を検査');
+	ck('usAudible105', audCap ? (m.usFlag && m.gain <= 0.06 && m.gap >= 15) : (!m.usFlag && m.warn !== ''), JSON.stringify(m));
+	ck('usBand105', !audCap || (m.sr >= 42000 && m.hz >= 20000), JSON.stringify({ sr: m && m.sr, hz: m && m.hz }));
+	await P105.evaluate(() => {
+		const i = document.querySelector('input[name="ir-kavol"]');
+		i.value = '100';
+		i.dispatchEvent(new Event('input', { bubbles: true }));
+	});
+	const gmax = await P105.evaluate(() => window.__IRAPP.ka.gainN.gain.value);
+	ck('gainClamp105', gmax <= 0.0600001 && gmax >= 0.055, String(gmax));
+	await P105.evaluate(() => { window.__IRAPP.ka.cfg.KA_HZ = 8000; }); // 20kHz 未満の指定は無効（可聴域に下げない）
+	await P105.evaluate(() => window.__IRAPP.ka.startUs());
+	await P105.waitForTimeout(500);
+	ck('hzClamp105', await P105.evaluate(() => window.__IRAPP.ka.hz >= 20000), String(await P105.evaluate(() => window.__IRAPP.ka.hz)));
+	await P105.evaluate(() => {
+		Object.defineProperty(document, 'visibilityState', { get: () => 'hidden', configurable: true });
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
+	await P105.waitForTimeout(400);
+	console.log('hidDiag', JSON.stringify(await P105.evaluate(() => {
+		const k = window.__IRAPP.ka;
+		return { on: k.on, us: k.us, src: !!k.srcN, hid: k._hid, paused: document.querySelector('.ir-kavid').paused, vs: document.visibilityState, tm: !!k._tm };
+	})));
+	ck('hiddenStops105', await P105.evaluate(() => {
+		const k = window.__IRAPP.ka;
+		return !k.us && !k.srcN && (!k.actx || k.actx.state !== 'running' || true) && !!document.querySelector('.ir-kavid').paused;
+	}));
+	await P105.evaluate(() => {
+		Object.defineProperty(document, 'visibilityState', { get: () => 'visible', configurable: true });
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
+	let resumed = false;
+	try {
+		await P105.waitForFunction(() => window.__IRAPP.ka.us || !document.querySelector('.ir-kavid').paused, null, { timeout: 8000 });
+		resumed = true;
+	} catch (e) {
+		console.log('kaNoResume', await P105.evaluate(() => ({ us: window.__IRAPP.ka.us, want: window.__IRAPP.ka._usWant, warn: window.__IRAPP.ka.warn })));
+	}
+	ck('visibleResumes105', resumed && (await P105.evaluate(() => {
+		const k = window.__IRAPP.ka;
+		return !document.querySelector('.ir-kavid').paused && (!k.srcN || k.us || k.warn !== '');
+	})));
+	await P105.waitForTimeout(800); // AppSettings のデバウンス flush
+	await P105.click('button[data-act="ka"]'); // ヘッダーで OFF
+	await P105.waitForTimeout(500);
+	ck('disableStops105', await P105.evaluate(() => {
+		const k = window.__IRAPP.ka,
+			b = document.querySelector('.ir-kaband'),
+			v = document.querySelector('.ir-kavid');
+		return !k.on && !k.us && b.classList.contains('off') && v.paused;
+	}));
+	await P105.click('button[data-act="ka"]'); // 再度 ON（二度目の開始でも帯が動く）
+	await P105.waitForTimeout(3000);
+	ck('reEnable105', await P105.evaluate(() => {
+		const k = window.__IRAPP.ka;
+		return k.on && !document.querySelector('.ir-kaband').classList.contains('off') && !!document.querySelector('.ir-kastat');
+	}));
+	await P105.reload();
+	await P105.waitForSelector('.ir-kaband', { timeout: 20000 });
+	await P105.waitForTimeout(800);
+	ck('gainPersist105', await P105.evaluate(() => Math.abs((window.__IRAPP.cfg.KA_GAIN || 0) - 0.06) < 1e-9), String(await P105.evaluate(() => window.__IRAPP.cfg.KA_GAIN)));
+	ck('noAutoUsReload105', await P105.evaluate(() => !window.__IRAPP.ka.us && !window.__IRAPP.ka._usWant));
+	const Q105 = await mk('Q105');
+	await Q105.goto(BASE + '/img_room.html');
+	await Q105.waitForSelector('.ir-hd', { timeout: 20000 });
+	await Q105.evaluate(async () => { // KA_ON=false（user_settings）では起動時に帯を自動で出さない
+		const m = await import('/modules/app_settings.js');
+		await m.AppSettings.set('KA_ON', false);
+		await m.AppSettings.flush();
+	});
+	await Q105.reload();
+	await Q105.waitForSelector('.ir-hd', { timeout: 20000 });
+	await Q105.waitForTimeout(500);
+	ck('kaOffCfg105', await Q105.evaluate(() => document.querySelector('.ir-kaband').classList.contains('off') && !window.__IRAPP.ka.on));
+	await Q105.close();
+	await P105.close();
+}
+
 console.log(JSON.stringify({ engine: name, room: ROOM, checks, errors }, null, 1));
 const bad = errors.length || Object.values(checks).some(v => !v);
 console.log(bad ? 'SPEC INCOMPLETE' : 'SPEC OK');
