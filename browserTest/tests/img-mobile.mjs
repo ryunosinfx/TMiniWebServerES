@@ -278,24 +278,37 @@ await p.waitForTimeout(2800); // 帯の生成 + 2 秒録画のループ動画化
 const kb = await p.evaluate(() => {
 	const b = document.querySelector('.ir-kaband');
 	if (!b) return null;
-	const r = b.getBoundingClientRect(),
-		h = document.querySelector('.ir-hd').getBoundingClientRect();
-	const over = [...b.querySelectorAll('.ir-kastat > *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1).length;
-	const v = b.querySelector('.ir-kavid');
+	const r = b.getBoundingClientRect(), h = document.querySelector('.ir-hd').getBoundingClientRect();
+	const st = b.querySelector('.ir-kastat'), v = b.querySelector('.ir-kavid');
 	return {
 		off: b.classList.contains('off'),
 		top: Math.round(r.top),
 		hdBottom: Math.round(h.bottom),
 		h: Math.round(r.height),
 		w: Math.round(r.width),
-		over,
-		txt: (b.textContent || '').replace(/\s+/g, ' '),
+		statDisp: getComputedStyle(st).display,
 		vid: !!v && !v.paused && v.readyState >= 2,
+		tog: !!b.querySelector('button.ir-katog'),
 	};
 });
-ck('kaBandMobile', !!kb && !kb.off && kb.top >= kb.hdBottom - 1 && kb.w >= 380 && kb.h >= 46, JSON.stringify(kb));
-ck('kaBandNoClip', !!kb && kb.over === 0 && kb.txt.includes('画面維持') && kb.txt.includes('超音波'), kb ? kb.txt.slice(0, 96) : 'noband');
+// §107: 狭い画面でも帯は薄い一本。詳細（説明・操作）は畳んだ状態では出ていない
+ck('kaBandMobile', !!kb && !kb.off && kb.top >= kb.hdBottom - 1 && kb.w >= 380 && kb.h >= 8 && kb.h <= 18, JSON.stringify(kb));
+ck('kaBandCollapsedMobile', !!kb && kb.statDisp === 'none' && kb.tog, JSON.stringify(kb));
 ck('kaBandVideoMobile', !!kb && kb.vid, JSON.stringify(kb));
+await p.click('button.ir-katog'); // 詳細を開いて折り返し・はみ出しを見る
+await p.waitForTimeout(300);
+const kd = await p.evaluate(() => {
+	const b = document.querySelector('.ir-kaband'), st = b.querySelector('.ir-kastat');
+	const over = [...st.querySelectorAll(':scope > *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1).length;
+	return {
+		disp: getComputedStyle(st).display,
+		vis: st.offsetParent !== null,
+		h: Math.round(b.getBoundingClientRect().height),
+		over,
+		txt: (st.textContent || '').replace(/\s+/g, ' '),
+	};
+});
+ck('kaBandNoClip', !!kd && kd.disp !== 'none' && kd.vis && kd.over === 0 && kd.h > 40 && kd.txt.includes('画面維持') && kd.txt.includes('超音波'), kd ? kd.txt.slice(0, 96) : 'nodetail');
 await shot('img_mob_11_keepband.png');
 ck('noPageErrors', errors.length === 0, errors.slice(0, 3).join(' | '));
 if (fails.length) {

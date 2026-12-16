@@ -52,6 +52,10 @@ export class KeepAwake {
 		this.gainN = N;
 		this.an = N;
 		this.wakeErr = ''; // Wake Lock 不許可の理由（不許可は通常の帰結。帯の手段表示にだけ出す）
+		this.quick = N; // 畳んだ状態でも帯に出す最小表示（超音波 ON など）
+		this.tog = N; // 詳細の展開/収納ボタン（既定収納）
+		this._bandTap = F;
+		this.open = F; // 詳細パネルの展開状態（§107: 既定は畳んだ状態。クリックで出す）
 		this.usLbl = N; // 超音波の状態ラベル（音量変更で全体を作り直さないため保持する）
 		this.hz = 0;
 		this.warn = ''; // 超音波不可等の注記（帯内に表示する。隠さない）
@@ -100,6 +104,7 @@ export class KeepAwake {
 		return T;
 	}
 	disable() {
+		this.open = F; // 次回 ON のときはまた畳んだ状態から（§107）
 		this._stopUs();
 		this._stopDraw();
 		this._stopStream();
@@ -133,7 +138,25 @@ export class KeepAwake {
 			this.vid.loop = T;
 			Vw.sS(this.vid, { display: 'none' });
 		}
-		if (!this.stat) this.stat = Vw.add(this.el, 'div', { class: 'ir-kastat' });
+		if (!this.quick) this.quick = Vw.add(this.el, 'span', { class: 'ir-kaquick' }); // 畳んでも出す最小表示
+		if (!this.tog) {
+			this.tog = Vw.btn(this.el, { class: 'ir-katog', type: 'button' }); // 詳細の展開/収納（既定収納）
+			Vw.click(this.tog, () => this.toggleOpen());
+		}
+		if (!this.stat) this.stat = Vw.add(this.el, 'div', { class: 'ir-kastat' }); // 詳細パネル（説明・音量・停止）
+		if (!this._bandTap) {
+			// 帯そのものをタップしても詳細が出る（12px の帯はタップ目標が小さいので帯いっぱいで扱う）
+			this._bandTap = T;
+			Vw.click(this.el, ev => {
+				const tg = ev && ev.target, path = (ev.composedPath && ev.composedPath()) || [];
+				if (!tg) return;
+				if (this.tog && (tg === this.tog || path.includes(this.tog))) return; // トグル自身に任せる
+				// 詳細の中の操作は展開操作にしない。操作で詳細の中身が作り直されると target の親鎖は
+				// 外れて closest では判別できないので、ディスパッチ時の path で見る
+				if (this.stat && (path.includes(this.stat) || (tg.closest && tg.closest('.ir-kastat')))) return;
+				this.toggleOpen();
+			});
+		}
 		// 二度目の ON で前回の表示状態を引き継がない（録画ソースのキャンバスに戻し、動画は外して作り直す）
 		Vw.sS(this.cv, { display: 'block' });
 		Vw.sS(this.vid, { display: 'none' });
@@ -468,11 +491,25 @@ export class KeepAwake {
 		return this.t('ka.us.on') + ' ' + (this.hz / 1000).toFixed(1) + 'kHz+ ' + g;
 	}
 	// ---- 帯内の状態行（ON の表示・超音波の開始/停止・音量・注意書き。隠さない） ----
+	toggleOpen() { // §107: 詳細（説明・音量・停止ボタン）は既定収納。タップで出す
+		this.open = !this.open;
+		this.paint();
+	}
 	paint() {
 		this.onState();
 		if (!this.stat || !this.el) return;
+		Vw.tC(this.el, 'open', this.open && this.on);
 		Vw.rc(this.stat);
+		Vw.rc(this.quick);
+		if (this.tog) {
+			Vw.sT(this.tog, this.open ? '▾' : '▸');
+			this.tog.title = this.t(this.open ? 'ka.detail.hide' : 'ka.detail.show');
+			this.tog.setAttribute('aria-expanded', this.open ? 'true' : 'false');
+			this.tog.setAttribute('aria-label', this.t('ka.detail.aria'));
+		}
 		if (!this.on) return;
+		// 畳んだ状態でも「超音波を出している」ことは伏せない（帯いっぱいの収納では状態表示が切れるため）
+		if (this.us && this.quick) Vw.add(this.quick, 'span', { class: 'ir-kaus on', text: this.t('ka.us.badge') });
 		Vw.add(this.stat, 'span', { class: 'ir-kaon', text: this.t('ka.on') });
 		Vw.add(this.stat, 'span', { class: 'ir-kamode', text: (this.mode || '-') + (this.mode && this.wakeErr ? ' (no ' + this.wakeErr + ')' : '') });
 		if (this.us) {

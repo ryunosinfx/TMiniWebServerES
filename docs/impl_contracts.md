@@ -323,6 +323,11 @@ new RoomApp() .boot() // window.onload から呼ぶ
 // 切替の瞬間から enable()/disable() を呼ぶ。保存失敗なら楽観的に変えたメモリ値と checkbox も戻す（§49 方式）。
 // ヘッダー 🔅/🔆 はセッション限定の ON/OFF で設定は変えない。設定 OFF のまま ON にしたときは帯に
 // 「今回限りの ON」（ka.note.session）を出し、設定で有効化していなければ次回起動時は帯も音も出ない。
+// §107 v2.66: 帯は高さ 12px の薄い一本（.ir-kacv/.ir-kavid も 12px）。詳細（.ir-kastat: ON 表記・手段・
+// 超音波開始/停止・音量・抑止 OFF・注意）は既定収納で、button.ir-katog（▸/▾, aria-expanded）または帯いっぱいの
+// タップで開閉する（.ir-kaband.open で display:flex）。詳細は margin-top:12px で帯の下に流すこと（覆うと
+// トグルのタップが通らない）。超音波出力中は畳んでいても .ir-kaquick に「超音波 ON」を出す（状態を隠さない）。
+// 帯タップの詳細除外は ev.composedPath() で判断する（closest は paint で中身が作り直されると外れる）。
 // §104 v2.63: 作成者特権は「room.cr==自 uid かつ鍵自認（keyCr）」でなければ発動しない（鍵なしで
 // 作成者名でログインした端末は一般参加者）。RoomSession.keyCr（既定 false＝fail-closed）と isCr() を
 // 用意し、login の作成者特権（§103-B）・updateSettings・新規参加者への C 再配信（§8.3）・§6.9 の競合

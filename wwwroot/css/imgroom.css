@@ -44,7 +44,7 @@ body {
 /* ---- 自動スリープ抑止の帯（v2.64 §105: ロゴ下のループ動画 + 状態行）---- */
 .ir-kaband {
 	position: relative;
-	min-height: 46px; /* 狭い画面で状態行が折り返せば帯自身が伸びる（注意書きが切れない） */
+	min-height: 12px; /* §107: 帯の高さは 46px の 1/4。詳細（説明・操作）は畳んで、タップで出す */
 	border-bottom: 1px solid var(--ir-line);
 	background: var(--ir-card);
 	overflow: hidden;
@@ -58,19 +58,47 @@ body {
 	left: 0;
 	top: 0;
 	width: 100%;
-	height: 100%;
+	height: 12px; /* 帯ぶんだけを見せる（詳細を開いても動画の高さは変わらない） */
 	object-fit: cover;
 }
-.ir-kastat {
-	position: relative; /* 帯の高さはこの行が決める。動画とキャンバスは背面に敷く */
+.ir-katog { /* 詳細の展開/収納（既定収納）。12px の帯いっぱいでタップできるが、目印として右端に出す */
+	position: absolute;
+	right: 2px;
+	top: 0;
+	height: 12px;
+	min-width: 24px;
+	padding: 0 4px;
+	font-size: 10px;
+	line-height: 11px;
+	color: #fff;
+	background: rgba(0, 0, 0, 0.55);
+	border: 0;
+	border-radius: 2px;
+}
+.ir-kaquick { /* 畳んだ状態でも出す最小表示（超音波を出していることは伏せない） */
+	position: absolute;
+	right: 30px;
+	top: 0;
+	height: 12px;
+	line-height: 12px;
+	font-size: 10px;
+	color: #ffd27f;
+}
+.ir-kastat { /* 詳細パネル（説明・超音波の開始/停止・音量・OFF）。§107 で既定は畳む */
+	position: relative;
+	margin-top: 12px; /* 絶対配置の帯（動画・トグル・最小表示）の下に流す。これでトグルを覆わない */
 	min-height: 26px;
-	display: flex;
+	display: none;
 	flex-wrap: wrap;
 	gap: 6px;
 	align-items: center;
-	padding: 2px 8px;
-	background: rgba(0, 0, 0, 0.46);
+	padding: 3px 8px;
+	background: var(--ir-card);
+	border-top: 1px solid var(--ir-line);
 	font-size: 12px;
+}
+.ir-kaband.open .ir-kastat {
+	display: flex;
 }
 .ir-kaon {
 	color: #9ad2a4;
