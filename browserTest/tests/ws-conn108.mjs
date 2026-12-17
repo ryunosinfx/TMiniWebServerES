@@ -5,7 +5,11 @@
 //      （および TMWS_MAX_WS を超えた WS が最後に受信した古い順で切られること）
 //   4) アプリ側 heartbeat（HB）にサーバーが自接続へ応答を返すこと
 // 使い方: node tests/ws-conn108.mjs   （設定違いで自分自身を子プロセスとして 2 度起動する）
+//         node tests/ws-conn108.mjs --probe http://192.168.2.14:8080
+//           ↑ 起動中のサーバーへ実際に接続して「§108 の修正が入っているか / WS が HTTP 枠に
+//             混ざって追い出されないか / CLOSE に応答が返るか」を調べる（ブラウザ不要）
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 
@@ -31,13 +35,13 @@ function serve(port, env) {
 }
 
 // keep-alive を保ったままぶら下がる HTTP クライアント（ページ読込の並列取得の模擬）
-function httpHold(port, n, ms = 1200) {
+function httpHold(port, n, ms = 1200, host = '127.0.0.1') {
 	return new Promise(res => {
 		let closed = 0,
 			done = 0;
 		for (let i = 0; i < n; i++) {
-			const s = net.connect(port, '127.0.0.1', () => {
-				s.write('GET /img_room.html HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n');
+			const s = net.connect(port, host, () => {
+				s.write(`GET /img_room.html HTTP/1.1\r\nHost: ${host}\r\nConnection: keep-alive\r\n\r\n`);
 			});
 			s.on('close', () => {
 				closed++;
@@ -99,8 +103,8 @@ function zombieWS(port, path) {
 	});
 }
 
-async function openWS(port, path) {
-	const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`);
+async function openWS(port, path, host = '127.0.0.1') {
+	const ws = new WebSocket(`ws://${host}:${port}${path}`);
 	const got = [];
 	let closed = null;
 	ws.addEventListener('open', () => got.push({ open: 1, at: Date.now() }));
@@ -192,8 +196,108 @@ async function main() {
 	process.exit(bad.length ? 1 : 0);
 }
 
+// ---- 稼働中サーバーへのプローブ（原因切り分け用）----
+function probeRaw(host, port, path, ms = 26000) {
+	// 素の TCP で WS handshake → (1) サーバー PING が届くか (2) CLOSE を送り返答が来るかを測る
+	return new Promise(res => {
+		const key = randomBytes(16).toString('base64');
+		const s = net.connect(port, host, () => {
+			s.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+				`Sec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+		});
+		let buf = Buffer.alloc(0),
+			up = false,
+			pingMs = 0,
+			echoMs = 0,
+			t0 = Date.now();
+		const fin = r => {
+			try {
+				s.destroy();
+			} catch (e) {}
+			res(Object.assign({ pingMs, echoMs, ms: Date.now() - t0 }, r));
+		};
+		const sendClose = () => {
+			const mask = randomBytes(4),
+				pl = Buffer.from([0x03, 0xe8]), // 1000
+				pm = Buffer.from(pl);
+			for (let i = 0; i < pm.length; i++) pm[i] ^= mask[i % 4];
+			s.write(Buffer.concat([Buffer.from([0x88, 0x80 | pm.length]), mask, pm])); // クライアントは mask 必須
+		};
+		s.on('data', d => {
+			buf = Buffer.concat([buf, d]);
+			if (!up) {
+				const i = buf.indexOf('\r\n\r\n');
+				if (i < 0) return;
+				if (!buf.subarray(0, i).toString().includes('101')) return fin({ badHandshake: buf.subarray(0, i).toString().split('\r\n')[0] });
+				up = true;
+				buf = buf.subarray(i + 4);
+			}
+			for (;;) {
+				if (buf.length < 2) return;
+				const op = buf[0] & 0x0f;
+				let len = buf[1] & 0x7f,
+					hdr = 2;
+				if (len === 126) {
+					if (buf.length < 4) return;
+					len = buf.readUInt16BE(2);
+					hdr = 4;
+				} else if (len === 127) {
+					if (buf.length < 10) return;
+					len = Number(buf.readBigUInt64BE(2));
+					hdr = 10;
+				}
+				if (buf.length < hdr + len) return;
+				buf = buf.subarray(hdr + len);
+				if (op === 9 && !pingMs) {
+					pingMs = Date.now() - t0;
+					if (echoMs || pingMs > ms) return fin({});
+				}
+				if (op === 8) {
+					if (!echoMs) echoMs = Date.now() - t0;
+					return fin({ serverSentClose: true });
+				}
+			}
+		});
+		s.on('close', () => fin({ socketClosed: true }));
+		s.on('error', () => fin({ err: true }));
+		setTimeout(() => {
+			if (up && !echoMs) sendClose(); // PING を確認できたら CLOSE を送って応答を測る
+			setTimeout(() => fin(up ? {} : { noHandshake: true }), 6000);
+		}, Math.min(ms, 13000));
+	});
+}
+
+async function probe(origin) {
+	const u = new URL(/:\/\//.test(origin) ? origin : 'http://' + origin), // scheme 付きはそのまま、無ければ http:// を補う
+		host = u.hostname,
+		port = Number(u.port || (u.protocol === 'https:' || u.protocol === 'wss:' ? 443 : 80)),
+		rid = 'PROBE' + Date.now().toString(36).toUpperCase().slice(-5);
+	console.log('probe -> ' + host + ':' + port + ' /ws/chat/' + rid);
+	const raw = await probeRaw(host, port, '/ws/chat/' + rid);
+	ck('probeHandshake108', !raw.badHandshake && !raw.noHandshake, JSON.stringify(raw));
+	ck('probePingSent108', raw.pingMs > 0, JSON.stringify(raw)); // §108 の keepalive が入っていれば届く
+	ck('probeCloseEcho108', raw.echoMs > 0, JSON.stringify(raw)); // §108 の CLOSE 応答が入っていれば返る
+	// ページ読込相当の並列 HTTP で WS が追い出されないか（§108 前はここで WS が死ぬ）
+	const ws = await openWS(port, '/ws/chat/' + rid, host);
+	if (!ws.ws || ws.ws.readyState !== 1) {
+		ck('probeWsOpens108', false, JSON.stringify(ws.closed()));
+	} else {
+		let burst = [];
+		for (let r = 0; r < 3; r++) burst.push(await httpHold(port, 12, 900, host));
+		ck('probeWsSurvivesBurst108', ws.ws.readyState === 1, `readyState=${ws.ws.readyState} closed=${JSON.stringify(ws.closed())}`);
+		try {
+			ws.ws.close();
+		} catch (e) {}
+	}
+	console.log('PROBE ' + JSON.stringify(raw));
+	console.log(raw.pingMs > 0 && raw.echoMs > 0 ? 'PROBE: §108 適用済み（WS は別枠・keepalive・CLOSE 応答あり）' : 'PROBE: §108 の修正が効いていない（旧コードで起動している／別プロセス・プロキシ経由の可能性）');
+	const bad = Object.entries(checks).filter(e => !e[1]);
+	process.exit(bad.length ? 1 : 0);
+}
+
 // モジュール下部で分岐する（この上の const は TDZ なので分岐より前に置いてはいけない）
-if (arg === '--serve') { // 子プロセス: 渡された port で起動（env で上限・keepalive を変える）
+if (arg === '--probe') await probe(process.argv[3] || 'http://127.0.0.1:8080');
+else if (arg === '--serve') { // 子プロセス: 渡された port で起動（env で上限・keepalive を変える）
 	const { TMiniWebServerES } = await import('../../TMiniWebServerES/TMiniWebServerES.js');
 	await import('../../TMiniWebServerES/SampleServer.js'); // /ws/chat/<roomId> ルート登録
 	const port = Number(process.argv[3]);

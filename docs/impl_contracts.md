@@ -34,13 +34,16 @@ new WSClient({ url, userId, cmds=cmds(from ../const.js), reconnectMs=[1000,2000,
   .leave()              // LEAVE 送信後 close（意図的切断: 再接続しない）
   .close()              // 意図的切断
   .isOpen               // getter boolean
-  .onOpen=fn .onMessage=fn(dataStr) .onClose=fn({intentional}) .onRetry=fn(n, delayMs)
+  .onOpen=fn .onMessage=fn(dataStr) .onClose=fn({intentional, code, reason}) .onRetry=fn(n, delayMs)
   .onStale=fn()      // v2.67 §108: idleMs の間一切受信がなかった（呼ばれた直後に自発 close して再接続へ）
   .hbOk              // v2.67 §108: HB 応答を一度見た印（room_session が HB envelope で立てる）。idleMs の
                      //            無応答見切りは hbOk のときだけ動く（HB を扱わないサーバーで誤切断しない）
   .nudge()           // v2.67 §108: バックオフの待ちを飛ばしてただちに再接続（タブ復帰・network online 用）
                      //          開いている/意図的切断時は no-op。CLOSING のソケットは閉じて待つ
   .lastRx            // v2.67 §108: 最後に入受信した時刻（heartbeat の見切り判定に使う）
+  .lastClose         // v2.67 §108 追補: {code, reason, at} 直近の切断理由。1006=通信断/枠の追い出し、
+                     //            1001=サーバーの keepalive 見切り、1009=1 フレーム超過、1000/1005=正常。
+                     //            session._st.lc 経由でタブバッジの title に出す（原因切り分け用）
   .send(msgObj) / .mk(cmd, msgStr, extra)  // extra は §108 で {at} を足すため追加（省略可）
 ```
 - 再接続は `reconnectMs` 指数バックオフに **±25% のジッタ**（下限 200ms）を乗じる（v2.67 §108。
@@ -326,7 +329,8 @@ new RoomApp() .boot() // window.onload から呼ぶ
 // 8 秒で busy.slow（ヒント hidden を解除）、毎秒 busy.elapsed。中止ボタンは rooms.get(_busy.rid).session.cancelLogin()
 // （**押された時点の** rid で ctx を引く。showBusy の時点では rid 未確定のことがある）+ Toast msg.busy.cancel。
 // session 側に cancelLogin()（= _loginCancel()）を追加。タブバッジは online→ON、st.reconn かつ retryN<=3→
-// 「再接続中」.ir-bdgrec（title は lbl.reconn.n）、それ以降→OFF。close 通知は 3.5 秒 offline が続いた時だけ
+// 「再接続中」.ir-bdgrec（title は lbl.reconn.n + st.lc があれば lbl.reconn.code で直前の close コード）、
+// それ以降→OFF（OFF バッジの title にも同じコードを出す）。close 通知は 3.5 秒 offline が続いた時だけ
 // msg.offline（'open'/'recovered' で取り消し）。unreach は従来通り即時。session の 'reconn'/'recovered' で
 // renderTabs/Toast（recovered は down>=3000ms のみ、秒数を添える）。
 // §105 v2.64: 自動スリープ抑止は modules/imgroom/keep_awake.js（KeepAwake）に集約。RoomApp は

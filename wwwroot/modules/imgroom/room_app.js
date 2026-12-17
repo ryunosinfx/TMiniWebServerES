@@ -515,8 +515,11 @@ export class RoomApp {
 			if (st.online) Badge(b, 'ir-bdgon', 'ON');
 			else if (st.reconn && (st.retryN || 0) <= 3) {
 				const bdr = Badge(b, 'ir-bdgrec', t('lbl.reconn'));
-				bdr.title = t('lbl.reconn.n').replace('{n}', String(st.retryN || 1));
-			} else Badge(b, 'ir-bdgoff', 'OFF');
+				bdr.title = t('lbl.reconn.n').replace('{n}', String(st.retryN || 1)) + (st.lc ? t('lbl.reconn.code').replace('{c}', String(st.lc.c)) : '');
+			} else {
+				const bdf = Badge(b, 'ir-bdgoff', 'OFF'); // v2.67 §108: OFF でも直前の切断コードを添える（切り分け用）
+				bdf.title = st.lc ? t('lbl.reconn.code').replace('{c}', String(st.lc.c)) : '';
+			}
 			if (st.mirror) Badge(b, 'ir-bdg', 'M');
 			Vw.click(b, () => this.activate(rid));
 		}

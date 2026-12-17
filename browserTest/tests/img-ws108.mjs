@@ -152,11 +152,13 @@ const recDiag = await B.evaluate(() => {
 		reconn: st.reconn,
 		retryN: st.retryN,
 		rec: [...document.querySelectorAll('.ir-tab .ir-bdgrec')].map(x => x.textContent),
+		ttl: [...document.querySelectorAll('.ir-tab .ir-bdgrec')].map(x => x.title),
 		off: [...document.querySelectorAll('.ir-tab .ir-bdgoff')].map(x => x.textContent),
 		toasts: window.__toasts.slice(),
 	};
 });
 ck('reconnBadge108', recDiag.rec.length >= 1 && recDiag.off.length === 0 && recDiag.reconn === true, JSON.stringify(recDiag));
+ck('closeCodeTitle108', recDiag.ttl.some(x => /code \d{4}/.test(x)), JSON.stringify(recDiag.ttl)); // v2.67 §108: 切断理由が読める
 ck('noQuickOfflineToast108', !recDiag.toasts.some(x => x.includes('オフライン')), JSON.stringify(recDiag.toasts));
 let back = false;
 try {

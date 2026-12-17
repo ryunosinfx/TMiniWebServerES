@@ -65,6 +65,7 @@ export default {
 	'msg.offline': 'オフラインモードです',
 	'lbl.reconn': '再接続中',
 	'lbl.reconn.n': '再接続 {n} 回目（時間をおいて自動的に再試行しています）',
+	'lbl.reconn.code': '（直前の切断 code {c}。1006=通信断/追い出し、1001=サーバーが見切り、1009=1 フレーム超過）',
 	'msg.ws.recovered': '接続を回復しました',
 	'busy.title': 'ログインしています',
 	'busy.conn': 'サーバーに接続しています…',

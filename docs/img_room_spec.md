@@ -3029,6 +3029,11 @@ APP_VER 2.42。
   （`recovered` は切断が 3 秒以上続いた時だけ）。
 - **タブバッジのヒステリシス**（§5.2）: `online` → `ON`、切断直後（試行 1〜3 回目）→「**再接続中**」（`.ir-bdgrec`）、
   試行 4 回目以降 → `OFF`。ON/OFF の点滅をやめ、現在の扱いを正直に示す。
+- **切断コードの可視化**（§108 追補）: `ws_client` は close の `code`/`reason` をセッションへ伝え、
+  `_st.lc` に保持して（ミラータブへも `_snap` で伝える）バッジの title に「直前の切断 code NNNN」として
+  出す。`1006`=通信断・接続枠の追い出し・プロキシ断、`1001`=サーバーの keepalive 見切り、
+  `1009`=フレームサイズ超過、`1000`/`1005`=正常クローズ。0.5 秒周期で ON/再接続中が切り替わるような
+  症状がサーバー側の仕業かどうかを切り分ける決め手になる。
 - **通知の間引き**: 「オフラインモードです」は offline が **3.5 秒**続いた時だけ出す（その間に再接続したら取り消し）。
   数秒以上切断して戻った時だけ「接続を回復しました（x.x 秒）」を出す。初回から接続不能（`unreach`）なら即通知。
 - **ログイン進行モーダル**（`room_app.showBusy/busyStep/busyTick/closeBusy`）: `tryLogin()` は **どんな await より前**で
@@ -3045,7 +3050,14 @@ APP_VER 2.42。
   `httpLruStillActive108`（HTTP は従来通り閉じる）/ `zombieReaped108`（PONG を返さない接続が 8 秒以内に解放）/
   `liveWsKept108`（ping 700ms・stale 2s でも生存接続は維持）/ `hbReplied108`（`at` がそのまま返る）/
   `wsPingSent108`（PING を実際に送っている）/ `wsCapReap108`（`TMWS_MAX_WS=2` で 3 本目が切れる）。
-- `browserTest/tests/img-ws108.mjs`（Chromium と Firefox の両方、21 検査 OK）:
+- `ws-conn108.mjs --probe <URL>`: **起動中のサーバー**へ素の TCP/WS で接続し、§108 の修正が実際に
+  効いているか調べる検査（デプロイ済みサーバーの切り分け用）。`probeHandshake108`（handshake）/
+  `probePingSent108`（keepalive の PING が届く）/ `probeCloseEcho108`（送った CLOSE への応答が返る）/
+  `probeWsSurvivesBurst108`（ページ読込相当の 12 並列 × 3 ラウンドの HTTP で WS が死なない）。
+  修正前のサーバーへ同じ検査を通すと `probePingSent108` と `probeCloseEcho108` が失敗し、
+  `probeWsSurvivesBurst108` は `readyState=3`（code 1006）で落ちる（§107 のコードで実測再現済み）。
+- `browserTest/tests/img-ws108.mjs`（Chromium と Firefox の両方、23 検査 OK。`closeCodeTitle108` は
+  バッジの title に切断コードが出ること）:
   `busyShown108` `busyTitle108` `busyStepConn108` `busyHintHiddenEarly108` `busyStepProgress108` `busyGone108`
   `busySlowHint108`（9 秒でヒント）`busyCancel108`（中止が `cancelLogin` を呼ぶ）`reconnBadge108` `reconnectBack108`
   `noQuickOfflineToast108` `offlineToastNotYet108` `offlineToastSlow108` `recoveredToast108`（実測 5.0s）

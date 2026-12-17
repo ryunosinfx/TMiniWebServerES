@@ -65,6 +65,7 @@ export default {
 	'msg.offline': 'Offline mode',
 	'lbl.reconn': 'Reconnecting',
 	'lbl.reconn.n': 'Reconnect attempt {n} (retrying automatically)',
+	'lbl.reconn.code': '(last close code {c}: 1006=drop/evicted, 1001=reaped by server, 1009=frame too large)',
 	'msg.ws.recovered': 'Connection recovered',
 	'busy.title': 'Signing in',
 	'busy.conn': 'Connecting to the server...',

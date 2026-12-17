@@ -112,11 +112,16 @@ export class WSClient { // 契約準拠: connect/chat/leave/close/isOpen + onOpe
 				this.onMessage && this.onMessage(ev.data);
 			});
 			s.addEventListener('error', ev => w('ws_client.error', ev && ev.message ? ev.message : '')); //その後 close が発火
-			s.addEventListener('close', () => {
+			s.addEventListener('close', ev => {
 				if (this.ws === s) this.ws = N;
 				this._stopHB(); // v2.67 §108
-				const ins = this.intentional;
-				this.onClose && this.onClose({intentional: ins});
+				const ins = this.intentional,
+					// v2.67 §108 追補: 切断コードを伝える（1006=TCP 断/追い出し・1001=サーバー keepalive 見切り・
+					// 1009=1 フレーム超過など。切り分けの決め手になるので UI にも出す）
+					code = ev && ev.code ? ev.code : 0,
+					reason = ev && ev.reason ? String(ev.reason).slice(0, 60) : '';
+				this.lastClose = { code, reason, at: Date.now() };
+				this.onClose && this.onClose({ intentional: ins, code, reason });
 				if (ins) {
 					const ws = this.waiters.splice(0); //意図的切断で connect 待ちは解雇
 					ws.forEach(x => x.rej(new Error('ws closed')));

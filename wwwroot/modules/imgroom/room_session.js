@@ -163,7 +163,7 @@ export class RoomSession {
 	}
 	_snap() {
 		// オーナー: BC へ状態スナップショット配信（§9.12 ミラーはこれで描画）
-		if (this._owner) this._bcPost({ t: 'snap', s: { online: this._st.online, authed: this._st.authed, participants: this._st.participants.map(x => ({ uid: x.uid, t: x.t, md: x.md })), mode: this._st.mode, reconn: this._st.reconn, retryN: this._st.retryN } }); // §108: reconn/retryN もミラーへ
+		if (this._owner) this._bcPost({ t: 'snap', s: { online: this._st.online, authed: this._st.authed, participants: this._st.participants.map(x => ({ uid: x.uid, t: x.t, md: x.md })), mode: this._st.mode, reconn: this._st.reconn, retryN: this._st.retryN, lc: this._st.lc } }); // §108: reconn/retryN もミラーへ
 	}
 	_applySnap(sn) {
 		if (this._owner || !sn) return;
@@ -175,6 +175,7 @@ export class RoomSession {
 		this._st.mode = sn.mode || this._st.mode;
 		this._st.reconn = !!sn.reconn; // §108: ミラータブも同じ「再接続中」表示にする
 		this._st.retryN = sn.retryN || 0;
+		if (sn.lc) this._st.lc = sn.lc; // v2.67 §108: ミラーも切断理由を読めるように
 		if (sn.online || sn.authed) this._hadSession = T;
 		if (!this._mirrorAnnounced) {
 			this._mirrorAnnounced = T;
@@ -379,6 +380,7 @@ export class RoomSession {
 	}
 	_onWSClose(o) {
 		this._st.online = F;
+		if (o && o.code) this._st.lc = { c: o.code, at: Date.now() }; // v2.67 §108: 直近の切断コード（バッジの title 用）
 		if (o && o.intentional) { // 自発の切断（leave・他タブへの権限移譲など）は再接続状態にしない
 			this._st.reconn = F;
 			this._st.retryN = 0;
