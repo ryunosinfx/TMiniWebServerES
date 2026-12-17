@@ -337,20 +337,68 @@ export class RoomSession {
 		});
 	}
 	// ---- 内部: WS（オーナーのみ）----
+	_wsLogOn() {
+		// v2.67 §108: URL に ?wslog を付けると WebSocket の開閉を時系列で残す（0.5 秒周期などの
+		// 切り分け用）。画面右下に小さなパネル、window.__IRWSLOG に配列（最大 400 件）
+		if (this._log !== undefined) return this._log;
+		this._log = typeof location !== 'undefined' && /[?&]wslog/.test(location.search || '');
+		return this._log;
+	}
+	_wsLog(ev, o) {
+		if (!this._wsLogOn()) return;
+		const rec = {
+				rid: this.rid,
+				uid: this.uid,
+				t: Date.now(),
+				ev,
+				c: o && o.code ? o.code : 0,
+				i: o && o.intentional ? 1 : 0,
+				n: this.ws ? this.ws.retryN : 0,
+				on: this._st.online ? 1 : 0,
+				rc: this._st.reconn ? 1 : 0,
+			},
+			a = typeof window !== 'undefined' ? (window.__IRWSLOG = window.__IRWSLOG || []) : [];
+		a.push(rec);
+		if (a.length > 400) a.splice(0, a.length - 400);
+		if (typeof document === 'undefined') return;
+		let el = document.querySelector('.ir-wslog');
+		if (!el) {
+			el = document.createElement('pre');
+			el.className = 'ir-wslog';
+			document.body.appendChild(el);
+		}
+		const p2 = x => (x < 10 ? '0' : '') + x;
+		el.textContent = a.slice(-14)
+			.map(x => {
+				const d = new Date(x.t);
+				return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')} ${(x.rid || '').slice(0, 6)} ${x.ev}` +
+					(x.ev === 'close' ? ` code=${x.c}${x.i ? '（自発）' : ''}` : '') +
+					(x.ev === 'retry' ? ` n=${x.n}` : '');
+			})
+			.join('\n');
+	}
 	_startWs() {
 		if (this.ws) return this.ws.connect();
 		this.ws = new WSClient({ url: wsUrl(this.rid), userId: this.uid });
-		this.ws.onOpen = () => this._onWSOpen();
-		this.ws.onClose = o => this._onWSClose(o);
+		this.ws.onOpen = () => {
+			this._wsLog('open', N);
+			this._onWSOpen();
+		};
+		this.ws.onClose = o => {
+			this._wsLog('close', o);
+			this._onWSClose(o);
+		};
 		this.ws.onMessage = d => this._onWSMsg(d);
 		// §108: 再接続の試行回数を知っていると UI が「OFF」ではなく「再接続中 n 回目」と出せる
 		this.ws.onRetry = (n, d) => {
+			this._wsLog('retry', N);
 			this._st.reconn = T;
 			this._st.retryN = n;
 			this._snap();
 			this._emit('reconn', { n, d });
 		};
 		this.ws.onStale = () => {
+			this._wsLog('stale', N);
 			this.lastStale = Date.now(); // §108: 無応答で見切った時刻（診断表示用）
 			this._emit('stale', N);
 		};

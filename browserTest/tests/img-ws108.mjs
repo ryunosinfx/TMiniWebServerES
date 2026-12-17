@@ -282,6 +282,31 @@ const flag = await B.evaluate(async () => {
 });
 ck('hbOkFlag108', flag.after === true, JSON.stringify(flag));
 
+// ---- 6c) ?wslog で開閉の時刻順ログが出る（現場の 0.5 秒周期切り分け用） ----
+const W = await mk('W');
+await W.goto(BASE + '/img_room.html?wslog=1');
+await W.waitForSelector('button:has-text("参加")', { timeout: 20000 });
+await W.click('button:has-text("参加")');
+await W.fill('input[name="ir-nm"]', ROOM);
+await W.fill('input[name="ir-uid"]', 'PONKO2');
+await W.fill('input[name="ir-pw"]', PW);
+await W.click('.ir-frm button:has-text("ログイン")');
+await W.waitForFunction(() => {
+	const c = window.__IRAPP.activeCtx();
+	return !!c && c.session.state.authed === true;
+}, null, { timeout: 60000 });
+await W.evaluate(() => {
+	const c = window.__IRAPP.activeCtx();
+	c.session.ws.ws.close(); // 切断を1回起こしてログさせる
+});
+await W.waitForTimeout(2600);
+const wlog = await W.evaluate(() => ({
+	evs: (window.__IRWSLOG || []).map(x => x.ev + (x.ev === 'close' ? ':' + x.c : '')),
+	panel: (document.querySelector('.ir-wslog') || {}).textContent || '',
+	cls: !!document.querySelector('.ir-wslog'),
+}));
+ck('wsLog108', wlog.evs.includes('open') && wlog.evs.some(x => x.startsWith('close:')) && wlog.evs.includes('retry') && wlog.cls && /open/.test(wlog.panel), JSON.stringify(wlog));
+
 // ---- 7) スマホ画面（390x844）でもモーダルとバッジが収まる ----
 const mc = await browser.newContext({ locale: 'ja-JP', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 const M = await mc.newPage();

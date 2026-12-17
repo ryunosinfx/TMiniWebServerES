@@ -410,6 +410,24 @@ body {
 }
 /* ---- モーダル（☓ 閉じるは右上） ---- */
 /* §108: ログイン中の進行モーダル（低速回線・低スペック端末では接続→承認→読込で十数秒かかることがある） */
+/* v2.67 §108: ?wslog の WebSocket 開閉ログパネル（診断用。タップを邪魔しないよう pointer-events なし） */
+.ir-wslog {
+	position: fixed;
+	left: 6px;
+	right: 6px;
+	bottom: 6px;
+	max-height: 34vh;
+	overflow: hidden;
+	margin: 0;
+	padding: 5px 7px;
+	border-radius: 6px;
+	background: rgba(0, 0, 0, 0.74);
+	color: #d7e8ff;
+	font: 10px/1.4 ui-monospace, Menlo, Consolas, monospace;
+	white-space: pre;
+	z-index: 130;
+	pointer-events: none;
+}
 .ir-busy {
 	position: fixed;
 	inset: 0;

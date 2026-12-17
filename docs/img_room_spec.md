@@ -3034,6 +3034,14 @@ APP_VER 2.42。
   出す。`1006`=通信断・接続枠の追い出し・プロキシ断、`1001`=サーバーの keepalive 見切り、
   `1009`=フレームサイズ超過、`1000`/`1005`=正常クローズ。0.5 秒周期で ON/再接続中が切り替わるような
   症状がサーバー側の仕業かどうかを切り分ける決め手になる。
+- **`?wslog` 診断モード**（§108 追補）: URL に `?wslog` を付けると、そのページの WebSocket の
+  open / close（code と自発かどうか）/ retry（試行回数）/ stale を時刻順に `window.__IRWSLOG` と
+  右下パネル（`.ir-wslog`）へ残す。現場の「0.5 秒周期で ON と切り替わる」のような症状を、
+  サーバー/プロキシ/アプリのどれで起きるか切り分けるためのもので、ログは次の形になる（実測例）:
+  `01:45:53.567 open` → `01:46:55.537 close code=1000` → `01:46:55.541 retry n=1` → `01:46:56.452 open`。
+  判定の手がかり: **close が 1006 で約 1 秒ごとに並ぶ**＝サーバー/プロキシ側が毎回切っている、
+  **（自発）が並ぶ**＝セッション権限の奪い合い（複数タブ・複数端末）、**1009**＝フレーム超過、
+  **約 60〜70 秒周期**＝サーバーの keepalive 見切り（PONG を返さない接続）。
 - **通知の間引き**: 「オフラインモードです」は offline が **3.5 秒**続いた時だけ出す（その間に再接続したら取り消し）。
   数秒以上切断して戻った時だけ「接続を回復しました（x.x 秒）」を出す。初回から接続不能（`unreach`）なら即通知。
 - **ログイン進行モーダル**（`room_app.showBusy/busyStep/busyTick/closeBusy`）: `tryLogin()` は **どんな await より前**で
@@ -3073,8 +3081,8 @@ APP_VER 2.42。
   nginx の既定は無通信 60 秒で閉じる（公式の WebSocket proxying 文書は「プロキシ先が周期的に ping
   フレームを送る」ことを推奨: https://nginx.org/en/docs/http/websocket.html ）。既定 PING 20 秒は
   nginx 60 秒より短いので、中間装置側の見切りは発生しない。
-- `browserTest/tests/img-ws108.mjs`（Chromium と Firefox の両方、23 検査 OK。`closeCodeTitle108` は
-  バッジの title に切断コードが出ること）:
+- `browserTest/tests/img-ws108.mjs`（Chromium と Firefox の両方、24 検査 OK。`closeCodeTitle108` は
+  バッジの title に切断コードが出ること、`wsLog108` は `?wslog` で open/close/retry が並ぶこと）:
   `busyShown108` `busyTitle108` `busyStepConn108` `busyHintHiddenEarly108` `busyStepProgress108` `busyGone108`
   `busySlowHint108`（9 秒でヒント）`busyCancel108`（中止が `cancelLogin` を呼ぶ）`reconnBadge108` `reconnectBack108`
   `noQuickOfflineToast108` `offlineToastNotYet108` `offlineToastSlow108` `recoveredToast108`（実測 5.0s）
