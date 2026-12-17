@@ -3056,6 +3056,14 @@ APP_VER 2.42。
   `probeWsSurvivesBurst108`（ページ読込相当の 12 並列 × 3 ラウンドの HTTP で WS が死なない）。
   修正前のサーバーへ同じ検査を通すと `probePingSent108` と `probeCloseEcho108` が失敗し、
   `probeWsSurvivesBurst108` は `readyState=3`（code 1006）で落ちる（§107 のコードで実測再現済み）。
+- `ws-conn108.mjs --idle <URL> [秒]`: **何も送らない WebSocket** を張って生存時間を測る（プロキシ/
+  NAT/ルーターの無通信見切りを確かえるため）。PONG を返す版と返さない版を両方走らせ、切れ方も出す。
+  開発サーバーでの実測: PONG 版は 75 秒生存（サーバー PING 4 回＝20 秒周期）、PONG なしは
+  **66.8 秒で `closeFrame:1001`**（=サーバーの keepalive 見切り。`TMWS_WS_STALE_MS` 60 秒＋巡回 10 秒
+  刻みで理論値通り）。`tcpClose`/`tcpError`（CLOSE フレームなしで裸 TCP が切れる）なら途中の装置の仕業。
+  nginx の既定は無通信 60 秒で閉じる（公式の WebSocket proxying 文書は「プロキシ先が周期的に ping
+  フレームを送る」ことを推奨: https://nginx.org/en/docs/http/websocket.html ）。既定 PING 20 秒は
+  nginx 60 秒より短いので、中間装置側の見切りは発生しない。
 - `browserTest/tests/img-ws108.mjs`（Chromium と Firefox の両方、23 検査 OK。`closeCodeTitle108` は
   バッジの title に切断コードが出ること）:
   `busyShown108` `busyTitle108` `busyStepConn108` `busyHintHiddenEarly108` `busyStepProgress108` `busyGone108`

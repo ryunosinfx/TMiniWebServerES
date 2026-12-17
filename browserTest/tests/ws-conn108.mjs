@@ -8,6 +8,9 @@
 //         node tests/ws-conn108.mjs --probe http://192.168.2.14:8080
 //           ↑ 起動中のサーバーへ実際に接続して「§108 の修正が入っているか / WS が HTTP 枠に
 //             混ざって追い出されないか / CLOSE に応答が返るか」を調べる（ブラウザ不要）
+//         node tests/ws-conn108.mjs --idle http://192.168.2.14:8080 60
+//           ↑ 何も送らない接続が何秒もつか（プロキシ/NAT/ルーターの idle timeout 測定）。
+//             PONG を返す版と返さない版の両方を測り、切れ方も区別する
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import net from 'node:net';
@@ -295,8 +298,92 @@ async function probe(origin) {
 	process.exit(bad.length ? 1 : 0);
 }
 
+function idleProbe(origin, maxSecs, pong) {
+	// 何も送らないまま（サーバーの PING には PONG を返す）何秒もつかを測る。
+	// プロキシ/NAT/ルーターの idle timeout を確かえる手段。閉じ方が CLOSE フレームなら
+	// アプリ（サーバー）側、裸の TCP クローズなら途中の装置側の仕業と区別できる。
+	const u = new URL(/:\/\//.test(origin) ? origin : 'http://' + origin),
+		host = u.hostname,
+		port = Number(u.port || (u.protocol === 'https:' || u.protocol === 'wss:' ? 443 : 80));
+	return new Promise(res => {
+		const key = randomBytes(16).toString('base64'),
+			t0 = Date.now();
+		let buf = Buffer.alloc(0),
+			up = false,
+			pings = 0,
+			pongs = 0,
+			closedBy = null;
+		const s = net.connect(port, host, () => {
+			s.write(`GET /ws/chat/IDLEPROBE HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\n` +
+				`Connection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+		});
+		s.on('data', d => {
+			buf = Buffer.concat([buf, d]);
+			if (!up) {
+				const i = buf.indexOf('\r\n\r\n');
+				if (i < 0) return;
+				if (!buf.subarray(0, i).toString().includes('101')) return done('handshakeFailed');
+				up = true;
+				buf = buf.subarray(i + 4);
+			}
+			for (;;) {
+				if (buf.length < 2) return;
+				const op = buf[0] & 0x0f;
+				let len = buf[1] & 0x7f,
+					hdr = 2;
+				if (len === 126) {
+					if (buf.length < 4) return;
+					len = buf.readUInt16BE(2);
+					hdr = 4;
+				} else if (len === 127) {
+					if (buf.length < 10) return;
+					len = Number(buf.readBigUInt64BE(2));
+					hdr = 10;
+				}
+				if (buf.length < hdr + len) return;
+				const pl = buf.subarray(hdr, hdr + len);
+				buf = buf.subarray(hdr + len);
+				if (op === 9) {
+					pings++;
+					if (pong) { // PONG を返す（ブラウザは自動でやる。返さない場合はサーバーの見切りを発動させる）
+						const m = randomBytes(4),
+							pm = Buffer.from(pl);
+						for (let i = 0; i < pm.length; i++) pm[i] ^= m[i % 4];
+						s.write(Buffer.concat([Buffer.from([0x8a, 0x80 | pm.length]), m, pm]));
+						pongs++;
+					}
+				}
+				if (op === 8) return done('closeFrame:' + (len >= 2 ? pl.readUInt16BE(0) : '?'));
+			}
+		});
+		const done = how => {
+			try {
+				s.destroy();
+			} catch (e) {}
+			res({ host, port, survivedMs: Date.now() - t0, pings, pongs, closedBy: how });
+		};
+		s.on('close', () => done('tcpClose'));
+		s.on('error', () => done('tcpError'));
+		setTimeout(() => done('stillOpen'), maxSecs * 1000);
+	});
+}
+
+async function idle(origin, secs) {
+	const a = await idleProbe(origin, secs, true);
+	console.log('IDLE(pong)   ' + JSON.stringify(a));
+	const b = await idleProbe(origin, Math.min(secs, 75), false);
+	console.log('IDLE(noPong) ' + JSON.stringify(b));
+	console.log(a.pings > 0
+		? 'サーバーが PING を送っているので途中のプロキシ/NAT の idle タイマはリセットされ続ける（生存 ' + a.survivedMs + 'ms）'
+		: 'サーバーの PING が見当たららない（TMWS_WS_PING_MS=0 か、§108 前のサーバーコードで起動している）');
+	console.log(b.closedBy && b.closedBy.startsWith('closeFrame')
+		? 'PONG を返さない接続はサーバー側（アプリ層）で見切られた: ' + b.closedBy
+		: 'PONG なしの生存 ' + b.survivedMs + 'ms（途中の装置が裸 TCP を切った場合は tcpClose/tcpError になる）');
+}
+
 // モジュール下部で分岐する（この上の const は TDZ なので分岐より前に置いてはいけない）
-if (arg === '--probe') await probe(process.argv[3] || 'http://127.0.0.1:8080');
+if (arg === '--idle') await idle(process.argv[3] || 'http://127.0.0.1:8080', Number(process.argv[4] || 40));
+else if (arg === '--probe') await probe(process.argv[3] || 'http://127.0.0.1:8080');
 else if (arg === '--serve') { // 子プロセス: 渡された port で起動（env で上限・keepalive を変える）
 	const { TMiniWebServerES } = await import('../../TMiniWebServerES/TMiniWebServerES.js');
 	await import('../../TMiniWebServerES/SampleServer.js'); // /ws/chat/<roomId> ルート登録
