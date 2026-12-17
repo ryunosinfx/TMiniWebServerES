@@ -3056,6 +3056,15 @@ APP_VER 2.42。
   `probeWsSurvivesBurst108`（ページ読込相当の 12 並列 × 3 ラウンドの HTTP で WS が死なない）。
   修正前のサーバーへ同じ検査を通すと `probePingSent108` と `probeCloseEcho108` が失敗し、
   `probeWsSurvivesBurst108` は `readyState=3`（code 1006）で落ちる（§107 のコードで実測再現済み）。
+- `ws-conn108.mjs --cap <URL> [本数]`: 指定サーバーに WebSocket を n 本張って 3 秒後に生存数を数える。
+  即座に切れるなら枠（`TMWS_MAX_WS` 等）が埋まっている合図。実測: 開発サーバー/実運用（Caddy 経由
+  https://…:8443）のいずれも 10 本すべて生存＝飽和なし。
+- `--probe` / `--idle` / `--cap` は `https://` `wss://` に対応（Caddy 等が前にいる構成向け。自署証明書でも
+  通すため当該プロセスに限り TLS 検証 off）。plain で https ポートへ聞くと `HTTP/1.0 400 Bad Request` が
+  返るだけで、これは §108 とは無関係（プロキシ側の応答）なので注意。
+  実測で出た重要差: プロキシ越しだとサーバーの `close(1001)` が **裸の TCP クローズとして見える**
+  （直接接続では `closeFrame:1001`、Caddy 経由では 60.8 秒で `tcpClose`）。つまりプロキシ環境では
+  ブラウザ側の code が 1006 に化けるため、「追い出し」と「見切り」は code ではなく**時間**で判別する。
 - `ws-conn108.mjs --idle <URL> [秒]`: **何も送らない WebSocket** を張って生存時間を測る（プロキシ/
   NAT/ルーターの無通信見切りを確かえるため）。PONG を返す版と返さない版を両方走らせ、切れ方も出す。
   開発サーバーでの実測: PONG 版は 75 秒生存（サーバー PING 4 回＝20 秒周期）、PONG なしは

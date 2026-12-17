@@ -14,6 +14,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import net from 'node:net';
+import tls from 'node:tls'; // v2.67 §108 追補3: https/wss（Caddy 等が前にいる構成）も probe 対象に
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../wwwroot', import.meta.url));
@@ -38,14 +39,16 @@ function serve(port, env) {
 }
 
 // keep-alive を保ったままぶら下がる HTTP クライアント（ページ読込の並列取得の模擬）
-function httpHold(port, n, ms = 1200, host = '127.0.0.1') {
+function httpHold(port, n, ms = 1200, host = '127.0.0.1', secure = false) {
 	return new Promise(res => {
 		let closed = 0,
 			done = 0;
 		for (let i = 0; i < n; i++) {
-			const s = net.connect(port, host, () => {
-				s.write(`GET /img_room.html HTTP/1.1\r\nHost: ${host}\r\nConnection: keep-alive\r\n\r\n`);
-			});
+			const s = rawConn(host, port, secure),
+				hello = () => {
+					s.write(`GET /img_room.html HTTP/1.1\r\nHost: ${host}\r\nConnection: keep-alive\r\n\r\n`);
+				};
+			s.on('connect', hello); // Caddy 等が前にいると plain は 400 になるので TLS 版が必要
 			s.on('close', () => {
 				closed++;
 				if (++done === n) res({ closed });
@@ -106,8 +109,8 @@ function zombieWS(port, path) {
 	});
 }
 
-async function openWS(port, path, host = '127.0.0.1') {
-	const ws = new WebSocket(`ws://${host}:${port}${path}`);
+async function openWS(port, path, host = '127.0.0.1', secure = false) {
+	const ws = new WebSocket(`${secure ? 'wss' : 'ws'}://${host}:${port}${path}`);
 	const got = [];
 	let closed = null;
 	ws.addEventListener('open', () => got.push({ open: 1, at: Date.now() }));
@@ -200,14 +203,25 @@ async function main() {
 }
 
 // ---- 稼働中サーバーへのプローブ（原因切り分け用）----
-function probeRaw(host, port, path, ms = 26000) {
-	// 素の TCP で WS handshake → (1) サーバー PING が届くか (2) CLOSE を送り返答が来るかを測る
+function rawConn(host, port, secure) {
+	// https/wss 相手には TLS（自己署名でも通す。検証 off は検査専用だからで、結果にもその旨を出す）
+	return secure
+		? tls.connect({ host, port, rejectUnauthorized: false })
+		: net.connect(port, host);
+}
+function isSecureOrigin(origin) {
+	return /^https:|^wss:/.test(String(origin));
+}
+function probeRaw(host, port, path, secure, ms = 26000) {
+	// 素の TCP（TLS 可）で WS handshake → (1) サーバー PING が届くか (2) CLOSE を送り返答が来るかを測る
 	return new Promise(res => {
 		const key = randomBytes(16).toString('base64');
-		const s = net.connect(port, host, () => {
+		const s = rawConn(host, port, secure),
+			hello = () => {
 			s.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
 				`Sec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
-		});
+		};
+		s.on('connect', hello); // TLS は握手完了後、net でも発火する
 		let buf = Buffer.alloc(0),
 			up = false,
 			pingMs = 0,
@@ -272,21 +286,24 @@ function probeRaw(host, port, path, ms = 26000) {
 
 async function probe(origin) {
 	const u = new URL(/:\/\//.test(origin) ? origin : 'http://' + origin), // scheme 付きはそのまま、無ければ http:// を補う
+		secure = isSecureOrigin(u.protocol + '//'),
 		host = u.hostname,
-		port = Number(u.port || (u.protocol === 'https:' || u.protocol === 'wss:' ? 443 : 80)),
+		port = Number(u.port || (secure ? 443 : 80)),
 		rid = 'PROBE' + Date.now().toString(36).toUpperCase().slice(-5);
-	console.log('probe -> ' + host + ':' + port + ' /ws/chat/' + rid);
-	const raw = await probeRaw(host, port, '/ws/chat/' + rid);
+	if (secure) process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'; // 自己署名 wss 用（このプロセス限定）
+	console.log('probe -> ' + (secure ? 'wss' : 'ws') + '://' + host + ':' + port + ' /ws/chat/' + rid +
+		(secure ? '（TLS 検証 off。前に Caddy 等がいてもそのまま調べられる）' : ''));
+	const raw = await probeRaw(host, port, '/ws/chat/' + rid, secure);
 	ck('probeHandshake108', !raw.badHandshake && !raw.noHandshake, JSON.stringify(raw));
 	ck('probePingSent108', raw.pingMs > 0, JSON.stringify(raw)); // §108 の keepalive が入っていれば届く
 	ck('probeCloseEcho108', raw.echoMs > 0, JSON.stringify(raw)); // §108 の CLOSE 応答が入っていれば返る
 	// ページ読込相当の並列 HTTP で WS が追い出されないか（§108 前はここで WS が死ぬ）
-	const ws = await openWS(port, '/ws/chat/' + rid, host);
+	const ws = await openWS(port, '/ws/chat/' + rid, host, secure);
 	if (!ws.ws || ws.ws.readyState !== 1) {
 		ck('probeWsOpens108', false, JSON.stringify(ws.closed()));
 	} else {
 		let burst = [];
-		for (let r = 0; r < 3; r++) burst.push(await httpHold(port, 12, 900, host));
+		for (let r = 0; r < 3; r++) burst.push(await httpHold(port, 12, 900, host, secure));
 		ck('probeWsSurvivesBurst108', ws.ws.readyState === 1, `readyState=${ws.ws.readyState} closed=${JSON.stringify(ws.closed())}`);
 		try {
 			ws.ws.close();
@@ -298,7 +315,7 @@ async function probe(origin) {
 	process.exit(bad.length ? 1 : 0);
 }
 
-function idleProbe(origin, maxSecs, pong) {
+function idleProbe(origin, maxSecs, pong, secure) {
 	// 何も送らないまま（サーバーの PING には PONG を返す）何秒もつかを測る。
 	// プロキシ/NAT/ルーターの idle timeout を確かえる手段。閉じ方が CLOSE フレームなら
 	// アプリ（サーバー）側、裸の TCP クローズなら途中の装置側の仕業と区別できる。
@@ -313,10 +330,12 @@ function idleProbe(origin, maxSecs, pong) {
 			pings = 0,
 			pongs = 0,
 			closedBy = null;
-		const s = net.connect(port, host, () => {
-			s.write(`GET /ws/chat/IDLEPROBE HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\n` +
-				`Connection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
-		});
+		const s = rawConn(host, port, secure),
+			hello = () => {
+				s.write(`GET /ws/chat/IDLEPROBE HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\n` +
+					`Connection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+			};
+		s.on('connect', hello);
 		s.on('data', d => {
 			buf = Buffer.concat([buf, d]);
 			if (!up) {
@@ -369,9 +388,11 @@ function idleProbe(origin, maxSecs, pong) {
 }
 
 async function idle(origin, secs) {
-	const a = await idleProbe(origin, secs, true);
+	const secure = isSecureOrigin(origin);
+	if (secure) process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+	const a = await idleProbe(origin, secs, true, secure);
 	console.log('IDLE(pong)   ' + JSON.stringify(a));
-	const b = await idleProbe(origin, Math.min(secs, 75), false);
+	const b = await idleProbe(origin, Math.min(secs, 75), false, secure);
 	console.log('IDLE(noPong) ' + JSON.stringify(b));
 	console.log(a.pings > 0
 		? 'サーバーが PING を送っているので途中のプロキシ/NAT の idle タイマはリセットされ続ける（生存 ' + a.survivedMs + 'ms）'
@@ -381,8 +402,43 @@ async function idle(origin, secs) {
 		: 'PONG なしの生存 ' + b.survivedMs + 'ms（途中の装置が裸 TCP を切った場合は tcpClose/tcpError になる）');
 }
 
+async function cap(origin, n = 10) {
+	// 今そのサーバーで WebSocket 枠がどれくらい埋まっているかを間接的に測る（TMWS_MAX_WS 飽和の検証）。
+	// 部屋を分けて n 本張り、3 秒後に何本生きていて、切られた本数とコードを出す。
+	const u = new URL(/:\/\//.test(origin) ? origin : 'http://' + origin),
+		secure = isSecureOrigin(u.protocol + '//'),
+		host = u.hostname,
+		port = Number(u.port || (secure ? 443 : 80));
+	if (secure) process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+	const socks = [],
+		dropped = [];
+	for (let i = 0; i < n; i++) {
+		const ws = new WebSocket(`${secure ? 'wss' : 'ws'}://${host}:${port}/ws/chat/CAPTEST${i}`),
+			rec = { i, open: false };
+		ws.addEventListener('open', () => {
+			rec.open = true;
+		});
+		ws.addEventListener('close', ev => dropped.push({ i, code: ev.code }));
+		ws.addEventListener('error', () => {});
+		socks.push(ws);
+		await sleep(120); // 同時に張ると accept 時点の sweep で混むので少しずらす
+	}
+	await sleep(3000);
+	const alive = socks.filter(x => x.readyState === 1).length;
+	socks.forEach(x => {
+		try {
+			x.close();
+		} catch (e) {}
+	});
+	console.log('CAP ' + JSON.stringify({ target: host + ':' + port, n, alive, dropped: dropped.length, codes: dropped.map(x => x.code) }));
+	console.log(dropped.length === 0
+		? '追加した ' + n + ' 本は全部生存 → WS 枠に空きがある（TMWS_MAX_WS 飽和ではない）'
+		: dropped.length + ' 本が切れた → 枠が埋まっている可能性（TMWS_MAX_WS / TMWS_MAX_CONN を上げるか、半開き接続が溜まっていないか確認）');
+}
+
 // モジュール下部で分岐する（この上の const は TDZ なので分岐より前に置いてはいけない）
-if (arg === '--idle') await idle(process.argv[3] || 'http://127.0.0.1:8080', Number(process.argv[4] || 40));
+if (arg === '--cap') await cap(process.argv[3] || 'http://127.0.0.1:8080', Number(process.argv[4] || 10));
+else if (arg === '--idle') await idle(process.argv[3] || 'http://127.0.0.1:8080', Number(process.argv[4] || 40));
 else if (arg === '--probe') await probe(process.argv[3] || 'http://127.0.0.1:8080');
 else if (arg === '--serve') { // 子プロセス: 渡された port で起動（env で上限・keepalive を変える）
 	const { TMiniWebServerES } = await import('../../TMiniWebServerES/TMiniWebServerES.js');
