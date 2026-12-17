@@ -328,6 +328,12 @@ new RoomApp() .boot() // window.onload から呼ぶ
 // 流れ: busy.conn →（session 'open' かつ _loginPend で）busy.auth →（login 解決後）busy.load → finally closeBusy()。
 // 8 秒で busy.slow（ヒント hidden を解除）、毎秒 busy.elapsed。中止ボタンは rooms.get(_busy.rid).session.cancelLogin()
 // （**押された時点の** rid で ctx を引く。showBusy の時点では rid 未確定のことがある）+ Toast msg.busy.cancel。
+// §109（v2.68）: サーバーの 1 フレーム上限（MAX_MSG_SIZE、TMWS_MAX_MSG_SIZE で変更可・既定 16 KiB）に
+// 触れないため、(a) tag_sync.pages(tags, budget)/est() で TG をページ化（payload に pg/np を添える。
+// 受信は加算マージなので旧版も互換）、(b) sheet_room の mPagePages()/mBytes()（既定 MAX_M=64 件に加え
+// M_PAGE_BYTES=9000 バイトでも刻む。mPages() はこれを呼ぶ）、(c) room_session._wsTooBig(s) が
+// IR.WS_MAX_BYTES（15 KiB）超を送出前に検出して送らず 'overs' を発火、(d) room_app._regLoad は
+// 読み込み中プロミスを _regsP で共有（ページ同時受信で別配列にマージして後勝ち上書きされるのを防ぐ）。
 // §108 追補（診断）: room_session に _wsLogOn()/_wsLog(ev, o)。URL に ?wslog があると
 // open/close/retry/stale を window.__IRWSLOG（最大 400 件）と .ir-wslog パネルへ出す（現場の点滅切り分け）。
 // session 側に cancelLogin()（= _loginCancel()）を追加。タブバッジは online→ON、st.reconn かつ retryN<=3→

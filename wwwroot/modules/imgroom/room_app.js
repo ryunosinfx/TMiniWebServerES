@@ -1780,6 +1780,13 @@ export class RoomApp {
 			}
 			Toast(t('msg.ws.recovered') + ' ' + (((pl && pl.down) || 0) / 1000).toFixed(1) + 's');
 		});
+		ctx.session.on('overs', pl => {
+			// v2.68 §109: 1 フレームが大きすぎて送らなかった（送ると接続そのものが飛ぶ）。
+			// 黙って捨てると「なぜか反映されない」になるので、10 秒に 1 回だけ表示する
+			if (ctx._oversAt && Date.now() - ctx._oversAt < 10000) return;
+			ctx._oversAt = Date.now();
+			Toast(t('msg.ws.overs') + ' (' + ((pl && pl.len) || 0) + 'B)');
+		});
 		ctx.session.on('authOk', () => {
 			this.usageDirty();
 			this.renderTabs();
@@ -2370,19 +2377,29 @@ export class RoomApp {
 	async _regLoad(ctx) {
 		if (!this._regs) this._regs = new Map();
 		if (this._regs.has(ctx.rid)) return this._regs.get(ctx.rid);
-		let tags = [];
-		try {
-			const p = 'tagreg/' + ctx.rid + '.json';
-			if (await OPFS.isEf(p)) {
-				const o = JSON.parse(Y.u2s(await OPFS.r(p)));
-				if (o && Array.isArray(o.tags)) tags = o.tags.filter(x => x && Collection.normTag(x.t)).map(x => ({ t: Collection.normTag(x.t), last: Number(x.last) || 0, n: Number(x.n) || 0 }));
+		// v2.68 §109: 登録表をページ分割で送ると同一部屋への _regLoad が複数同時に走る。
+		// 読み込み中のプロミスを共有して常に同じ配列を指すようにする（別配列へマージして
+		// 後勝ちで上書きされ、最後のページだけが残り続ける問題を防ぐ）
+		if (!this._regsP) this._regsP = new Map();
+		if (this._regsP.has(ctx.rid)) return this._regsP.get(ctx.rid);
+		const rp = (async () => {
+			let tags = [];
+			try {
+				const p = 'tagreg/' + ctx.rid + '.json';
+				if (await OPFS.isEf(p)) {
+					const o = JSON.parse(Y.u2s(await OPFS.r(p)));
+					if (o && Array.isArray(o.tags)) tags = o.tags.filter(x => x && Collection.normTag(x.t)).map(x => ({ t: Collection.normTag(x.t), last: Number(x.last) || 0, n: Number(x.n) || 0 }));
+				}
+			} catch (e) {
+				ef(e, 'room_app.regLoad');
 			}
-		} catch (e) {
-			ef(e, 'room_app.regLoad');
-		}
-		tags.sort((a, b) => b.last - a.last);
-		this._regs.set(ctx.rid, tags);
-		return tags;
+			tags.sort((a, b) => b.last - a.last);
+			this._regs.set(ctx.rid, tags);
+			this._regsP.delete(ctx.rid);
+			return tags;
+		})();
+		this._regsP.set(ctx.rid, rp);
+		return rp;
 	}
 	async _regSave(ctx) {
 		try {
@@ -2407,10 +2424,17 @@ export class RoomApp {
 		this._regSave(ctx);
 	}
 	_tagAnnounce(ctx) {
-		try {
-			ctx.session.sendFrame(Protocol.mk(IR.TG, TagSync.push(ctx.session.uid, this._tagReg(ctx.rid).slice(0, TagSync.CAP)))); // v2.52 §92: ペイロードは tag_sync.js
-		} catch (e) {
-			ef(e, 'room_app.tagAnnounce');
+		// v2.68 §109: 登録表を一括で 1 フレームに詰めるとサーバーの 1 フレーム上限（16 KiB）を
+		// 超えて close(1009) → 再接続の繰り返しになる。ページに刻んで別フレームとして送る
+		// （受信側は加算マージなので順不同・一部欠落でも壊れない）
+		const tags = this._tagReg(ctx.rid).slice(0, TagSync.CAP),
+			ps = TagSync.pages(tags, IR.TG_PAGE_BYTES);
+		for (let i = 0; i < ps.length; i++) {
+			try {
+				ctx.session.sendFrame(Protocol.mk(IR.TG, TagSync.push(ctx.session.uid, ps[i], i, ps.length)));
+			} catch (e) {
+				ef(e, 'room_app.tagAnnounce');
+			}
 		}
 	}
 	_tagAsk(ctx) {
@@ -2424,7 +2448,9 @@ export class RoomApp {
 		if (p.to && p.to !== me) return; // 宛先指定は自宛のみ処理（ループ防止）
 		if (p.q === 1) { // 照合: 自登録表を送り返す（未所持=空）
 			await this._regLoad(ctx);
-			ctx.session.sendFrame(Protocol.mk(IR.TG, TagSync.reply(me, p.uid || from, this._tagReg(ctx.rid).slice(0, TagSync.CAP)))); // v2.52 §92
+			const tg = this._tagReg(ctx.rid).slice(0, TagSync.CAP), // v2.68 §109: 応答もページ化（応答が大きすぎて接続が落ちるのを防ぐ）
+				ps = TagSync.pages(tg, IR.TG_PAGE_BYTES);
+			for (let i = 0; i < ps.length; i++) ctx.session.sendFrame(Protocol.mk(IR.TG, TagSync.reply(me, p.uid || from, ps[i], i, ps.length))); // v2.52 §92
 			return;
 		}
 		if (p.reg && Array.isArray(p.reg.tags)) { // 一括受信 → 不足分を自分の配下ファイルへ加算

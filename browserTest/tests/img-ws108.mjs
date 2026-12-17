@@ -307,6 +307,43 @@ const wlog = await W.evaluate(() => ({
 }));
 ck('wsLog108', wlog.evs.includes('open') && wlog.evs.some(x => x.startsWith('close:')) && wlog.evs.includes('retry') && wlog.cls && /open/.test(wlog.panel), JSON.stringify(wlog));
 
+// ---- 6d) §109: 大きなタグ表でも接続が落ちない（ページ化と送出前の大きさ検査） ----
+const tg = await B.evaluate(async () => {
+	const app = window.__IRAPP,
+		c = app.activeCtx(),
+		{ Protocol } = await import('/modules/imgroom/ir_protocol.js'),
+		{ IR } = await import('/modules/imgroom/ir_const.js'),
+		{ TagSync } = await import('/modules/imgroom/tag_sync.js');
+	if (!app._regs) app._regs = new Map();
+	const tags = [];
+	for (let i = 0; i < 300; i++) tags.push({ t: 'タグ' + String(i).padStart(4, '0') + 'さくらんぼ', last: Date.now() - i, n: (i % 20) + 1 });
+	app._regs.set(c.rid, tags);
+	const s = c.session,
+		o = s._wsSend.bind(s),
+		TE = new TextEncoder();
+	let overs = 0;
+	const sizes = [];
+	s.on('overs', () => overs++);
+	s._wsSend = x => {
+		if (!s._wsTooBig(x)) sizes.push(TE.encode(x).length); // 送出を止めたフレームは実送出に数えない
+		return o(x);
+	};
+	app._tagAnnounce(c); // 大きな登録表を一括周知（ページ化されているかを見る）
+	await new Promise(r => setTimeout(r, 1500));
+	s.sendFrame(Protocol.mk(IR.TG, TagSync.push(s.uid, [{ t: 'あ'.repeat(9000), last: 1, n: 1 }]))); // 上限超過を意図的に（送ってはならない）
+	await new Promise(r => setTimeout(r, 1500));
+	return {
+		cap: IR.WS_MAX_BYTES,
+		mx: sizes.length ? Math.max(...sizes) : 0,
+		pages: sizes.filter(x => x > 300).length,
+		overs,
+		online: s.state.online,
+		authed: s.state.authed,
+	};
+});
+ck('tgPaged109', tg.mx > 0 && tg.mx < 16384 && tg.pages >= 2, JSON.stringify(tg));
+ck('tgGuard109', tg.overs >= 1 && tg.online === true && tg.authed === true, JSON.stringify(tg));
+
 // ---- 7) スマホ画面（390x844）でもモーダルとバッジが収まる ----
 const mc = await browser.newContext({ locale: 'ja-JP', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 const M = await mc.newPage();

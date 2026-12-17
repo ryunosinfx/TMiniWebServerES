@@ -18,7 +18,7 @@ import { OPFS } from '../../OPFS.js';
 import { WSClient } from '../ws_client.js';
 import { StoreTX } from '../store_tx.js';
 import { AuthChallenge } from '../auth_challenge.js';
-import { STORAGE, wsUrl } from './ir_const.js';
+import { IR, STORAGE, wsUrl } from './ir_const.js'; // v2.68 §109: IR（フレーム上限の定数）を使う
 import { Protocol } from './ir_protocol.js';
 
 const MONTH_MARGIN_MS = 5000; // 月境界タイマの余裕（翌月 UTC 0 時+offset、タスク指示）
@@ -354,6 +354,7 @@ export class RoomSession {
 				c: o && o.code ? o.code : 0,
 				i: o && o.intentional ? 1 : 0,
 				n: this.ws ? this.ws.retryN : 0,
+				l: o && o.len ? o.len : 0,
 				on: this._st.online ? 1 : 0,
 				rc: this._st.reconn ? 1 : 0,
 			},
@@ -373,7 +374,7 @@ export class RoomSession {
 				const d = new Date(x.t);
 				return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')} ${(x.rid || '').slice(0, 6)} ${x.ev}` +
 					(x.ev === 'close' ? ` code=${x.c}${x.i ? '（自発）' : ''}` : '') +
-					(x.ev === 'retry' ? ` n=${x.n}` : '');
+					(x.ev === 'retry' ? ` n=${x.n}` : '') + (x.ev === 'overs' ? ` len=${x.l}` : '');
 			})
 			.join('\n');
 	}
@@ -451,7 +452,21 @@ export class RoomSession {
 		this._emit('close', N);
 		this._snap();
 	}
+	// v2.68 §109: サーバーは 1 フレーム 16 KiB 超過で接続そのものを close(1009) する。大きい
+	// フレームを流すと接続が落ちて UI 上「ON/OFF の繰返し」に見えるため、送出を止めて診断する
+	// （TG の一括配信は送出前にページ化してここに来ないようにしている）
+	_wsTooBig(s) {
+		if (!s || s.length <= IR.WS_GUARD_CHARS) return 0; // 文字数が明確に小さいものは測らない
+		const b = new TextEncoder().encode(s).length;
+		return b > IR.WS_MAX_BYTES ? b : 0;
+	}
 	_wsSend(s) {
+		const big = this._wsTooBig(s);
+		if (big) {
+			this._wsLog('overs', { len: big });
+			this._emit('overs', { len: big, at: Date.now() });
+			return;
+		}
 		return !!this.ws && this.ws.chat(s);
 	}
 	_onWSMsg(raw) {

@@ -67,6 +67,7 @@ export default {
 	'lbl.reconn.n': 'Reconnect attempt {n} (retrying automatically)',
 	'lbl.reconn.code': '(last close code {c}: 1006=drop/evicted, 1001=reaped by server, 1009=frame too large)',
 	'msg.ws.recovered': 'Connection recovered',
+	'msg.ws.overs': 'Some data could not be sent (a single message was too large)',
 	'busy.title': 'Signing in',
 	'busy.conn': 'Connecting to the server...',
 	'busy.auth': 'Waiting for room approval...',

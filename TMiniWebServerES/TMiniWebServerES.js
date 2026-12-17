@@ -26,7 +26,7 @@ const U = TMiniWebServerUtil,
 	WS_STALE_MS = Number(process.env.TMWS_WS_STALE_MS) || 60000,
 	// WebSocket の受信 1 メッセージ上限（細分化メッセージの断片合計・ペイロード byte 数）。
 	// Kaluma 実機のメモリ事情を確認したら、この定数だけを調整すること。
-	MAX_MSG_SIZE = 16 * 1024,
+	MAX_MSG_SIZE = Number(process.env.TMWS_MAX_MSG_SIZE ?? 16 * 1024), // §109: 環境変数で上げられる（既定は従来の 16 KiB。超过は close(1009)）
 	EXPIRE_DURATION = 6 * 60 * 60 * 1000,
 	TMP_ARR = [],
 	ROUT_HEADERS = [],

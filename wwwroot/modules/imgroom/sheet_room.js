@@ -18,6 +18,34 @@ import { ImgProc, SliceCache } from '../img_proc.js';
 import { CFG, IR, STORAGE } from './ir_const.js';
 
 const MAX_M = 64; // §8.4 M ページ上限（エントリ数）
+// v2.68 §109: 件数だけでは、長いファイル名とタグを積んだページがサーバーの 1 フレーム上限
+// （16 KiB）を超えて close(1009) を誘発する（実測で 30 KB 超のフレーム）。推定バイト数でも切る。
+// 各ページは sheets 索引を同梱するので、そこに余裕を残す予算にする
+const M_PAGE_BYTES = 9000;
+export function mBytes(page) {
+	let n = 0;
+	for (const e of page || []) {
+		n += 120 + 3 * ((e.n ? String(e.n).length : 0) + (e.t ? String(e.t).length : 0));
+		for (const t of e.tg || []) n += 12 + 3 * String(t).length;
+	}
+	return n;
+}
+// 純関数（検査用に公開）: エントリ列 → M ページの配列（件数と推定バイト数の両方で刻む）
+export function mPagePages(entries, placed, max = MAX_M, budget = M_PAGE_BYTES) {
+	const pages = [];
+	let page = [];
+	for (const e of entries || []) {
+		const pl = (placed && placed.get(e.h)) || {},
+			it = {
+				h: e.h, n: e.n, r: e.r, u: e.u, ts: e.ts, t: e.t, l: e.l, s: e.s, c: e.c,
+				sid: pl.sid, p: pl.p, ...(e.tg && e.tg.length ? { tg: e.tg } : {}), // v2.19 §46: タグも manifest で周知
+			};
+		if (page.length && (page.length >= max || mBytes(page) + mBytes([it]) > budget)) pages.push(page), (page = []);
+		page.push(it);
+	}
+	if (page.length) pages.push(page);
+	return pages;
+}
 const SHEET_RE = /^(.*)_(\d+)\.s(\d+)\.([A-Za-z0-9_-]{8,})$/; // <uid>_<idx>.s<px>.<h10>（v1.6 §20: 基準 px 焼込み）
 const isFn = v => typeof v === 'function';
 
@@ -327,20 +355,9 @@ export class SheetRoom {
 	}
 
 	// ---- §7.4 M ペイロード ----
-	// 自 manifest エントリを 64 個/ページに分割して返す（呼び出し側は {ir:'M', uid, gen, sheets, m} で包む）
+	// 自 manifest エントリをページに分割して返す（呼び出し側は {ir:'M', uid, gen, sheets, m} で包む）
 	mPages() {
-		const pages = [];
-		let page = [];
-		for (const e of this._entries) {
-			const pl = this.placed.get(e.h) || {};
-			page.push({
-				h: e.h, n: e.n, r: e.r, u: e.u, ts: e.ts, t: e.t, l: e.l, s: e.s, c: e.c,
-				sid: pl.sid, p: pl.p, ...(e.tg && e.tg.length ? { tg: e.tg } : {}), // v2.19 §46: タグも manifest で周知
-			});
-			if (page.length >= MAX_M) pages.push(page), (page = []);
-		}
-		if (page.length) pages.push(page);
-		return pages;
+		return mPagePages(this._entries, this.placed); // v2.68 §109: 件数と推定バイト数の両方で刻む
 	}
 	sheetsIndex() {
 		return [...this.index.values()].filter(v => v.uid === this.uid).map(v => ({ id: `${this.rid}.${v.uid}.${v.idx}`, h: v.h, n: v.total }));
