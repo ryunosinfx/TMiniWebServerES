@@ -67,4 +67,4 @@ export const WS_URL = `${location.origin}/ws/chat/room1`, // /終わりでない
 		'PONMACHI',
 		'PONJOUJI',
 	],
-	cmds = { CHAT: 'C', ENTER: 'E', LEAVE: 'L' };
+	cmds = { CHAT: 'C', ENTER: 'E', LEAVE: 'L', HB: 'HB' }; // HB: v2.67 §108 heartbeat（サーバーは自接続へ応答を返す）

@@ -18,7 +18,8 @@
 - `Y.js`: `H.d(msgOrU8, sc=1, algo='SHA-256', isAB=false)` → **base64url 文字列**（isAB=true で ArrayBuffer）。`Y.s2u/u2s/B2U/U2B/u2U/U2u/a2U/a2B/u2B/U2a/B2a/as(ab,s,e)/jus/jud/c(gzip)/d(gunzip)` すべて async か即値かは既存実装どおり。`gBl(b)`, `now()`, `crv(u8)`, `io/w/err/ef`, `T/F/N/E`。
 - `OPFS.js`: `OPFS.i(name)` 初期化（ハッシュルート）、`OPFS.rd` 初期化 Promise、`OPFS.w(path, ab)/r(path)`（root 相対）、`x(n,ab,i)/y(n,h)/rmh(n,h)/rmf(p)/mkFile(p)/isEf(p)/ls(p,i)`。
 - `Vw.js`: `Vw.add/ce/gi/rm/rc/sS/sT/click/change/copy/fr` 等。`C` クラスはスタイル定数。
-- `const.js`: `cmds={CHAT:'C',ENTER:'E',LEAVE:'L'}`, `names`。
+- `const.js`: `cmds={CHAT:'C',ENTER:'E',LEAVE:'L',HB:'HB'}`（`HB` は v2.67 §108 の heartbeat。
+  サーバー側 `SampleServer.js` は `HB` を**送ってきた接続へだけ** `{cmd:'HB', roomId, at}` で返す。中継しない。
 
 ---
 
@@ -26,15 +27,24 @@
 
 ### ws_client.js — `export class WSClient`
 ```
-new WSClient({ url, userId, cmds=cmds(from ../const.js), reconnectMs=[1000,2000,4000,8000,16000] })
+new WSClient({ url, userId, cmds=cmds(from ../const.js), reconnectMs=[1000,2000,4000,8000,16000],
+               hbMs=25000, idleMs=60000 })   // v2.67 §108: hbMs/idleMs は省略可（0 で無効）
   .connect()            -> Promise<void>   // open 完了で resolve。open 時に ENTER 自動送信
   .chat(msgStr)         // envelope {cmd:CHAT, userId, msg}
   .leave()              // LEAVE 送信後 close（意図的切断: 再接続しない）
   .close()              // 意図的切断
   .isOpen               // getter boolean
   .onOpen=fn .onMessage=fn(dataStr) .onClose=fn({intentional}) .onRetry=fn(n, delayMs)
+  .onStale=fn()      // v2.67 §108: idleMs の間一切受信がなかった（呼ばれた直後に自発 close して再接続へ）
+  .hbOk              // v2.67 §108: HB 応答を一度見た印（room_session が HB envelope で立てる）。idleMs の
+                     //            無応答見切りは hbOk のときだけ動く（HB を扱わないサーバーで誤切断しない）
+  .nudge()           // v2.67 §108: バックオフの待ちを飛ばしてただちに再接続（タブ復帰・network online 用）
+                     //          開いている/意図的切断時は no-op。CLOSING のソケットは閉じて待つ
+  .lastRx            // v2.67 §108: 最後に入受信した時刻（heartbeat の見切り判定に使う）
+  .send(msgObj) / .mk(cmd, msgStr, extra)  // extra は §108 で {at} を足すため追加（省略可）
 ```
-- 再接続は `reconnectMs` 指数バックオフ、`leave()/close()` 以降しない。open 時に `onRetry` リセット。
+- 再接続は `reconnectMs` 指数バックオフに **±25% のジッタ**（下限 200ms）を乗じる（v2.67 §108。
+  複数タブ/端末の再接続が同一時刻に集中するのを避ける）。`leave()/close()` 以降しない。open 時に `onRetry` リセット。
 
 ### store_tx.js — `export class StoreTX`
 ```
@@ -308,6 +318,17 @@ new RoomApp() .boot() // window.onload から呼ぶ
 //   +applySel。pw+uid なら Toast msg.qr.auto で requestSubmit 即ログイン(uid 欠如 msg.qr.nouid)。
 //   claim は _creatorFlow 合流(§47 と同一の再起算+鍵一致)+claim/<rid>.json 保存。
 // v2.37 §65: RoomApp._insecure=!isSecureContext、_secWarn() が home/ログイン/作成の冒頭に div.ir-secwarn（i18n msg.sec.warn）。警告のみ・ボタン無効化なし。テスト secWarnOn/Off（フラグ切替+home() 再描画）。Setup.md A2.1 新設+B 節警告（Pico は caddy :8443 プロキシで https 化）、landing.html C 節 warnbox、landing-pico2.html A 節警告ブロック+G2/H 整合。docs/ios_safari_compat.md が実測レポート。
+// §108 v2.67: ログイン進行表示と切断表示の整理（room_app.showBusy/busyStep/busyTick/closeBusy）。
+// tryLogin() は**どんな await より前**で showBusy(rid) を呼ぶ（openRoom が IndexedDB を待つ間も無反応にしない）。
+// .ir-busy（role=status, aria-live=polite）に .ir-buycard/.ir-buysp（スピナー）/.ir-buyttl/.ir-buystep/
+// .ir-buyel/.ir-buyhint を出し、ステップは data-k にキーを持つ（検査は文言ではなく data-k で見る）。
+// 流れ: busy.conn →（session 'open' かつ _loginPend で）busy.auth →（login 解決後）busy.load → finally closeBusy()。
+// 8 秒で busy.slow（ヒント hidden を解除）、毎秒 busy.elapsed。中止ボタンは rooms.get(_busy.rid).session.cancelLogin()
+// （**押された時点の** rid で ctx を引く。showBusy の時点では rid 未確定のことがある）+ Toast msg.busy.cancel。
+// session 側に cancelLogin()（= _loginCancel()）を追加。タブバッジは online→ON、st.reconn かつ retryN<=3→
+// 「再接続中」.ir-bdgrec（title は lbl.reconn.n）、それ以降→OFF。close 通知は 3.5 秒 offline が続いた時だけ
+// msg.offline（'open'/'recovered' で取り消し）。unreach は従来通り即時。session の 'reconn'/'recovered' で
+// renderTabs/Toast（recovered は down>=3000ms のみ、秒数を添える）。
 // §105 v2.64: 自動スリープ抑止は modules/imgroom/keep_awake.js（KeepAwake）に集約。RoomApp は
 // ロゴ（.ir-hd）直下へ .ir-kaband を差し、ヘッダーボタン data-act="ka"（🔅/🔆）で kaToggle() を呼ぶだけ。
 // 契約: mount(el) → enable()（帯+ループ動画。Wake Lock があれば wake/wake+video、無ければ video、
@@ -378,6 +399,14 @@ new RoomApp() .boot() // window.onload から呼ぶ
 // §88 v2.48: 複数登録は collection.beginBatch/endBatch で share の changed を末尾 1 回に合成（サムネイル更新 setItems・同期 pump を 1 回へ）。finally で必ず解く。img-spec batchChangedOnce
 // §87 v2.47: 一括DL/サムネだけ取得/タグ同期=フォント50%・pre-line 2 行化（locale \n）・高さ維持(min-height 40)+data-act フック。スマホ幅は左スペース 16→2px(media ≤767)
 // §86 v2.46: 縦長画像モーダルは fit 時の画像高さ上限を「モーダル高さ−その他行の実測値」(--fit-h, JS 計測) に変更、下端をスクロールなしで視界へ。native/zoom は従来通り。img-mobile tallModalFits
+// §108 v2.67 サーバー側（TMiniWebServerES.js）: 接続枠を HTTP と WS で分離。MAX_CONN は HTTP のまま
+// （§80/§85 の「古い HTTP から閉じる」は維持）で、tMWS を持つ接続は LRU 対象から除外し TMWS_MAX_WS（既定 64、
+// 0 で無制限）で最後に受信した古い順に閉じる。WS 側の整理（無応答見切り＋上限超過）は TMWS._wsSweep に集約し、accept/close 時と周期巡回の両方から呼ぶ。周期巡回が触るのは WS だけ（_wsKeepAlive + _wsSweep）で、HTTP の MAX_CONN 追い出しは accept/close 時のみにして従来のタイミングを維持する（周期で実行すると待ち受け中の転送を切る恐れがある）。周期巡回（start() で setInterval、stop() で解除、
+// 間隔 max(5000, TMWS_WS_PING_MS/2)）で TMWS_WS_PING_MS（既定 20000、0 で無効）ごとに PING を送り、
+// TMWS_WS_STALE_MS（既定 60000）応答のない WS を close(1001) で解放する。TMiniWebSocket.lastRx は
+// receive/_bufferMessage/バイト到着で更新。クライアントの CLOSE には同じコードで応答してから閉じる
+// （RFC 6455 §7.1.1。sendCore は _closed 後送らないので**応答→_closed=true→socket.close()** の順が必須。
+// 応答しないとブラウザが CLOSING のまま留まり再接続も枠解放も進まない）。検査は browserTest/tests/ws-conn108.mjs。
 // §85 v2.45: 転送中断根因 = MAX_CONN の LRU 追い出しが応答送信中接続を destroy。既定 10 維持+TMWS_MAX_CONN ノブ（npm server 系は既定 256、スイート fixture は 10 上書き）+送出完了 2s 無活動ゾンビ接続の自前解放。close 遅延 100ms・ガードは chat POST 喪失のため元運用。Caddy 側設定は変更不要
 // §84 v2.45: HTTP 送出保証 = 新規スイート browserTest/tests/http-10m.mjs（:8123 自前起動・4KiB チャンク配信の 48 回送出ハッシュ一致/平均 0.16s、RSS プラトー判定・6 並列低メモリ・abort 後 _conns=0・fd 増減なし）。**サーバー修正 1 箇所（ユーザー承認）**: TMiniWebServerUtil.rfNode の fs.open 失敗時に r() 未呼び出しで await が永久ハング→接続/Promise 残留リーク、return r() で解消（検査 rfNodeErrResolves で固定）。dev サーバー反映には再起動。
 // §83 v2.45: 10MiB 転送保証 = 新規スイート browserTest/tests/img-10m.mjs（8 検査・固定シードノイズ PNG 9.9MB・ビューア P2P 取得でバイト一致/OPFS 保持/再読即応、~3 分）。境界契約: WS 1 メッセージ MAX_MSG_SIZE 16KiB（サーバー）に対し p2p_file MAX_FRAME 15000B で自粛（CHUNK_RAW は 8192 既定・増やさない）。受信 budget=REQ+STALL+c×(GAP+60)（§44）が遅い回線で不足時は ir_const 側（GAP/budget）で吸収、サーバー無変更。

@@ -16,7 +16,10 @@ const errors = [];
 const mk = async label => {
 	const c = await browser.newContext({ locale: 'ja-JP', viewport: { width: 900, height: 1300 } });
 	const p = await c.newPage();
-	p.on('pageerror', e => errors.push(`[${label}] ${e}`));
+	p.on('pageerror', e => {
+		errors.push(`[${label}] ${e}`); // 実行中は即座にも出す（落ちた場所特定用。最終集計は errors）
+		console.log(`PAGEERR [${label}] ${e}`);
+	});
 	p.on('console', m => {
 		if (m.type() === 'error') errors.push(`[${label}] console ${m.text().slice(0, 160)}`);
 	});

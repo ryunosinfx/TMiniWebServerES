@@ -13,6 +13,17 @@ const U = TMiniWebServerUtil,
 	// img-spec §80 が接続整理（LRU 発火）に依存して安定動作しているため 10 のまま。
 	// プロキシ併用運用では TMWS_MAX_CONN=256 等の設定を推奨（docs §85）。
 	MAX_CONN = Number(process.env.TMWS_MAX_CONN) || 10,
+	// v2.67 §108: アップグレード済み WebSocket は HTTP keep-alive と別枠で数える。従来は全 TCP 接続を
+	// spawnTime 順の LRU で MAX_CONN 超過分まとめて destroy していたため、ページの並列取得（HTML/CSS/
+	// 多数の ESM モジュール・サムネイル）で 10 を超えた瞬間に 最古 = 部屋の WebSocket が追い出され、
+	// クライアント側で接続 ON/OFF が繰り返された（実測: 12 並列 fetch で 839ms 後に WS が close(1006)）。
+	// HTTP 側は従来通り MAX_CONN で整理する（§80/§85 の接続整理依存は維持）。WS は TMWS_MAX_WS（既定 64）まで。
+	MAX_WS = Number(process.env.TMWS_MAX_WS ?? 64), // 0 で上限なし（|| なら 0 が既定に化ける）
+	// v2.67 §108: WS への keepalive PING 間隔（0 で無効）。ブラウザは PONG を自動返信するので、Wi-Fi/NAT の
+	// セッション生存と「スリープや Wi-Fi 切替で切れたのに socket が残るゾンビ接続」の検出になる。ゾンビが
+	// 枠を食うと実接続が追い出される（§85 の延伸）。TMWS_WS_STALE_MS（既定 60000）無応答が続くと閉じる。
+	WS_PING_MS = Number(process.env.TMWS_WS_PING_MS ?? 20000),
+	WS_STALE_MS = Number(process.env.TMWS_WS_STALE_MS) || 60000,
 	// WebSocket の受信 1 メッセージ上限（細分化メッセージの断片合計・ペイロード byte 数）。
 	// Kaluma 実機のメモリ事情を確認したら、この定数だけを調整すること。
 	MAX_MSG_SIZE = 16 * 1024,
@@ -59,25 +70,82 @@ export const TMWS = {
 			rRs.splice(0, rRs.length);
 		}
 	},
-	deleteExpireConns: a => {
-		const ks = Object.keys(a),
-			// key 先頭がミリ秒タイムスタンプなので文字列 sort でも古い順に並ぶ
-			l = ks.sort().length,
-			closeConn = c => {
-				// map から消すだけではソケットが残り続けるため、実際に閉じて接続上限を実効化させる
-				if (c.socket && !c.socket.destroyed) c.socket.destroy();
-				c.destroy();
-			};
-		// MAX_CONN 超過分は古い接続から閉じる
-		if (l > MAX_CONN)
-			for (let i = 0, over = l - MAX_CONN; i < over; i++) {
-				const k = ks[i],
-					c = a[k];
-				if (c) {
-					closeConn(c);
-					delete a[k];
+	_closeConn: c => {
+		// map から消すだけではソケットが残り続けるため、実際に閉じて接続上限を実効化させる
+		if (c.socket && !c.socket.destroyed) c.socket.destroy();
+		c.destroy();
+	},
+	// v2.67 §108: 接続の追加/切断時だけでなく周期的にも呼ぶ（ゾンビ接続を枠から解放するため）。
+	// アップグレード済み WS に PING を送り、無応答の接続は閉じて枠を空ける（クライアントは再接続する）
+	_wsKeepAlive: a => {
+		if (WS_PING_MS <= 0) return;
+		const now = Date.now();
+		for (const k of Object.keys(a)) {
+			const c = a[k],
+				tMWS = c && c.tMWS;
+			if (!tMWS || tMWS._closed) continue;
+			const lrx = tMWS.lastRx || c.spawnTime || 0;
+			if (WS_STALE_MS > 0 && now - lrx > WS_STALE_MS) {
+				L(`[WS] stale close (idle ${now - lrx}ms)`);
+				try {
+					tMWS.close(1001);
+				} catch (e) {
+					L('[WARN] at ws stale close:', e);
 				}
+				TMWS._closeConn(c);
+				delete a[k];
+				continue;
 			}
+			if (now - (tMWS.lastPing || 0) >= WS_PING_MS) {
+				tMWS.lastPing = now;
+				tMWS.ping();
+			}
+		}
+	},
+	// v2.67 §108: WebSocket だけの整理（無応答の見切り、TMWS_MAX_WS 超過分は最後に受信した古い順に閉じる）。
+	// accept/close 時と周期巡回の両方から呼ぶ。HTTP の MAX_CONN 追い出しは accept/close 時に限る
+	// （§80/§85 はそのタイミングで安定していて、周期で実行すると待ち受け中の転送を切ることがある）
+	_wsSweep: a => {
+		const closeConn = TMWS._closeConn,
+			now = Date.now(),
+			ws = [];
+		for (const k of Object.keys(a)) {
+			const c = a[k];
+			if (c && c.tMWS) ws.push([k, c]);
+		}
+		const rx = x => (x[1].tMWS && x[1].tMWS.lastRx) || x[1].spawnTime || 0,
+			dead = WS_STALE_MS > 0 ? ws.filter(x => now - rx(x) > WS_STALE_MS) : [];
+		for (const [k] of dead) {
+			closeConn(a[k]);
+			delete a[k];
+		}
+		if (MAX_WS <= 0) return; // 0 は上限なし
+		const alive = ws.filter(x => !dead.includes(x));
+		if (alive.length > MAX_WS)
+			for (const [k] of alive.sort((x, y) => rx(x) - rx(y)).slice(0, alive.length - MAX_WS)) {
+				closeConn(a[k]);
+				delete a[k];
+			}
+	},
+	deleteExpireConns: a => {
+		const closeConn = TMWS._closeConn,
+			// v2.67 §108: WS と HTTP を分けて上限を見る（以前は全接続を spawnTime 順の一括 LRU だった）
+			ws = [],
+			http = [];
+		for (const k of Object.keys(a)) {
+			const c = a[k];
+			if (!c) continue;
+			if (c.tMWS) ws.push([k, c]);
+			else http.push([k, c]); // key 先頭がミリ秒タイムスタンプなので文字列 sort でも古い順に並ぶ
+		}
+		// HTTP（keep-alive 含む）の MAX_CONN 超過分は古い接続から閉じる（ブラウザは静かに再接続する側）
+		if (http.length > MAX_CONN)
+			for (const [k] of http.sort((x, y) => (x[0] < y[0] ? -1 : 1)).slice(0, http.length - MAX_CONN)) {
+				closeConn(a[k]);
+				delete a[k];
+			}
+		// WS は別の上限 TMWS_MAX_WS で別に整理する（周期巡回も同じ _wsSweep を使う）
+		TMWS._wsSweep(a);
 		const limit = Date.now() - EXPIRE_DURATION;
 		Object.keys(a).forEach(key => {
 			const c = a[key];
@@ -150,6 +218,15 @@ export class TMiniWebServerES {
 				}
 			});
 		z._conns = a; // stop() から生存接続（と expireTimer）を解放するため
+		// v2.67 §108: 接続直後/切断時の整理だけではゾンビ接続が枠を食べ続けるため周期的にも整理する
+		z._sweepT = setInterval(() => {
+			try {
+				TMWS._wsKeepAlive(a); // §108: 周期で見るのは WS だけ（HTTP LRU は accept/close 時の挙動を維持）
+				TMWS._wsSweep(a);
+			} catch (e) {
+				L('[WARN] at conn sweep:', e);
+			}
+		}, Math.max(5000, WS_PING_MS > 0 ? WS_PING_MS >> 1 : 30000));
 		L('start 3');
 		svr.on('error', err => {
 			L('[ERROR] at server:', err);
@@ -165,6 +242,10 @@ export class TMiniWebServerES {
 
 	stop() {
 		if (!this.isStarted()) return;
+		if (this._sweepT) {
+			clearInterval(this._sweepT); // v2.67 §108
+			this._sweepT = null;
+		}
 		if (this._server)
 			try {
 				this._server.close();
@@ -774,12 +855,15 @@ export class TMiniWebSocket {
 		this.socket = socket;
 		this._closed = false;
 		this.props = {};
+		this.lastRx = Date.now(); // v2.67 §108: 最後に入フレームを見た時刻（keepalive/stale 判定）
+		this.lastPing = 0;
 		this._buf = null; // #新: マルチパケットで分割到着するフレームの蓄積バッファ
 	}
 	// 受信データを蓄積し、完結した 1 メッセージ（または制御フレーム）が揃っていれば
 	// その総 byte 数、未完なら 0 を返す。上限超過なら close(1009) を送り 0 を返す。#16KB
 	_bufferMessage(u8a) {
 		const z = this;
+		if (u8a && u8a.length) z.lastRx = Date.now(); // v2.67 §108: バイト到着も生存証拠（PING/PONG 含む）
 		if (u8a && u8a.length) z._buf = z._buf ? Y.jud(z._buf, u8a) : u8a;
 		if (!z._buf) return 0;
 		const ms = TWS._messageSize(z._buf);
@@ -835,6 +919,7 @@ export class TMiniWebSocket {
 	async receive(u8a) {
 		try {
 			const z = this;
+			z.lastRx = Date.now(); // v2.67 §108: PONG を含め入フレーム全てが生存証拠
 			// #新: 引数があれば蓄積へ追加（旧呼び出し形との互換）。無ければ蓄積済みバッファから取り出す
 			if (u8a && u8a.length) z._buf = z._buf ? Y.jud(z._buf, u8a) : u8a;
 			if (!z._buf) return NULL_NULL_ARRAY;
@@ -856,9 +941,19 @@ export class TMiniWebSocket {
 				const f = TWS._readFrame(z._buf.subarray(off, msgSize)),
 					{ isSendRes, data, isClosed } = TWS._processFrame(f.opcode, f.payload);
 				off += f.size;
-				z._closed = isClosed;
-				if (isClosed) {
+				if (isClosed) { // §108: _closed は応答之后再び設定（sendCore は閉済みだと送らない）
 					z._buf = z._buf.length > off ? z._buf.subarray(off) : null;
+					// v2.67 §108: RFC 6455 §7.1.1 に従い CLOSE を同じコードで応答して閉じる。応答を返さないと
+					// クライアント側が CLOSING のまま留まり（実測 4 秒以上 readyState=2）、クライアントの再接続開始も
+					// サーバー側の接続解放も遅れる（スマホで ON/OFF が繰り返される现象の一因）
+					if (!z._closedEcho) {
+						z._closedEcho = true;
+						let cc = f.payload && f.payload.length >= 2 ? Y.be2i(f.payload.subarray(0, 2)) : 1000; // Y.be2i（Node 依存なし・Kaluma でも動く）
+						if (cc < 1000 || cc > 4999 || cc === 1004 || cc === 1005 || cc === 1006 || (cc > 1015 && cc < 3000)) cc = 1000;
+						await z.sendCore(Opcode.CLOSE, Y.i2be(cc, 2)); // 応答を流してから閉じる
+					}
+					z._closed = true; // 応答を流した後は閉じた扱いにする（以降の送受信を止める）
+					if (z.socket && z.socket.close) await z.socket.close(); // TCP も閉じて接続枠を空ける
 					return NULL_NULL_ARRAY;
 				}
 				if (isSendRes) {
@@ -887,6 +982,15 @@ export class TMiniWebSocket {
 	onClose() {}
 	onEnd() {}
 	onDrain() {}
+	// v2.67 §108: サーバー側 keepalive PING（ブラウザは自動で PONG を返す）
+	ping() {
+		if (this._closed) return;
+		try {
+			this.sendCore(Opcode.PING, null);
+		} catch (e) {
+			L('[WARN] at ws ping:', e);
+		}
+	}
 	send(data, type = MessageType.TEXT) {
 		if (type === MessageType.TEXT)
 			return this.sendCore(Opcode.TEXT, typeof data == 'object' ? JSON.stringify(data) : `${data}`);

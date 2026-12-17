@@ -1,6 +1,6 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.66
+- ステータス: ドラフト v2.67
 - 日付: 2026-12-12
 - 改訂履歴:
   - v1.4: 追加仕様「大きな画像・形式ポリシー」（§17）: 上限超（既定 10MB）画像は JPEG 縮小変換での共有を確認、ブラウザ非対応形式と 256MB 超確実サイズは確認前にお断り
@@ -210,7 +210,12 @@ wwwroot/
 
 ### 5.2 部屋タブと部屋画面
 
-- 上部に**タブバー**（部屋名 + 接続状態バッジ）。タブごとに以下を持つ。「＋」タブで新規接続（ログイン）または部屋作成
+- 上部に**タブバー**（部屋名 + 接続状態バッジ）。
+  - バッジは `ON`（オンライン）/ `OFF`（オフライン）。**v2.67 §108**: 予期しない切断の直後は
+    OFF にせず「**再接続中**」（琥珀、title に再接続試行回数）を出す。試行が 4 回目以降になってもしばらく
+    繋がらないと判断できるまで OFF は表示しない（Wi-Fi 端末で ON/OFF が点滅して状態が読めない問題への対策）。
+  - ログイン中は**進行モーダル**（v2.67 §108）: 「ログイン」を押した瞬間から「接続中 → 承認待ち → 読み込み中」
+    と経過秒を表示し、8 秒で遅い理由の目安、**中止**ボタンで採決待ちをやめて再試行 UI に戻る。タブごとに以下を持つ。「＋」タブで新規接続（ログイン）または部屋作成
 - アプリ共通**ヘッダー**（タブ切替と無関係に常時表示）:
   - **OPFS 使用量表示**: ローカル保持バイト数の合計（bodies + meta + sheet）を human readable 表示。画像保持の変化ごとに更新（§9.11）
   - **モード切替トグルスイッチ**: 通常モード ⇄ 同期モード（アクティブタブの部屋に適用、§9.9。サーバーモードでは非表示/無効で、解除にはログアウト要、§5.7）
@@ -2154,6 +2159,9 @@ APP_VER 2.42。
    の新リクエストでは中止。破壊的 RST にはならない: 対向データ未読のない socket の destroy
    は正常クローズ）。これにより既定 MAX_CONN=10 のまま img-spec/img-scale が安定、
    プロキシ併用時は TMWS_MAX_CONN を上げる設計で両立。
+   **v2.67 §108 で WebSocket はこの LRU 追い出しの対象外になった**（`tMWS` を持つ接続は HTTP 枠から
+   除外し、`TMWS_MAX_WS`（既定 64）で最後に受信した古い順に閉じる。無応答接続は `TMWS_WS_PING_MS`
+   周期の PING と `TMWS_WS_STALE_MS`（既定 60 秒）で見切る）。HTTP 側の枠としての 256 推奨はそのまま。
 - 運用メモ（npm）: `npm run server` / `server-min` / `server-union` / `serverSample` は既定で
   `TMWS_MAX_CONN=256` を設定して起動する（`${TMWS_MAX_CONN:-256}` なので外部 env で上書き可）。
   browserTest を :8080 に接続して回す場合は §80 の依存により `TMWS_MAX_CONN=10 npm run server`
@@ -2956,3 +2964,97 @@ APP_VER 2.42。
 - 超音波を出している間は畳んだ状態でも「超音波 ON」を出す（伏せない）。ただし詳細の注意文（犬猫に聞こえる等）は
   開くまで読めない——初回は表示設定の説明文（`ka.note.opt`）とヘルプ（§105 の ka.sec）でも同じ説明を出している。
 - 展開状態は保存しない（ページを開くたびに畳んだ状態）。
+
+## §108（v2.67）: ログインの進行表示と、接続が ON/OFF を繰り返す問題の解消
+
+報告（スマホ実機・Wi-Fi 経由で img_room を使った時の観察）:
+
+1. ログインボタンを押してからログイン完了まで**画面が変わらない**。ローディングモーダルを挟みたい。
+2. ログイン自体はできるのに、接続バッジが **ON と OFF を繰り返す**。Wi-Fi 経由であることや
+   端末/サーバー側のマシンスペック不足が怪しい。原因を調べて改善してほしい。
+
+### 108-1 原因（実測で特定）
+
+- テストサーバー `TMiniWebServerES` は **HTTP（keep-alive でぶら下がった接続を含む）と
+  アップグレード済み WebSocket を同一の接続マップで数え**、`deleteExpireConns()` が
+  **最も古い接続から `MAX_CONN`（既定 10）の超過分を閉じる**（§80/§85 で確認済みの挙動）。
+  `img_room.html` は HTML・CSS・ESM モジュール数十本・サムネイル要求を**並列**に張るため、
+  ページを開いた直後に部屋の WebSocket が「最古」として追い出される。
+  - 再現（既定 `MAX_CONN` で WS 1 本 + keep-alive `GET /img_room.html` 12 並列 × 3 回）:
+    **91 ms で開いた WS が 839 ms で code 1006 で閉じた**（修正前）。同じラウンドで
+    後に開いた WS は生き残る（＝新しい順に残る）ので、**接続 → 追い出し → 再接続 → 追い出し**
+    が繰り返される。これが報告された「ON/OFF を繰り返す」の直接の原因。
+- WebSocket の close ハンドシェイクで、サーバーが**クライアントの CLOSE に応答を返さなかった**。
+  そのためブラウザ側は `readyState=2`（CLOSING）で止まり `close` イベントが発生せず、
+  **クライアントは再接続を開始できない**（実測: `raw.close()` 後 4 秒以上 `rs=2`、セッションは `online=true` のまま）。
+  サーバー側の枠も解放されないので、混雑時にさらに追い出しが起きやすくなる。
+- クライアント側は切断のたびに「オフラインモードです」を出し、再接続で ON に戻るため、
+  **何が起きているか読めない**表示になっていた。
+
+### 108-2 サーバー側の改善（`TMiniWebServerES/TMiniWebServerES.js`, `SampleServer.js`）
+
+- **接続枠を HTTP と WS で分離**した。`MAX_CONN` は HTTP のまま（§80/§85 が依存する
+  「古い HTTP 接続から閉じる」挙動は維持。検査 `httpLruStillActive108`）。WS は
+  `TMWS_MAX_WS`（既定 64、`TMWS_MAX_WS=0` で無制限）で別枠管理し、HTTP の LRU 追い出し対象から除外する。
+  WS 側に上限が要る場合は最後に受信した古い順で閉じる。
+- 周期巡回が触るのは WebSocket だけ（`_wsKeepAlive` + `_wsSweep`）。HTTP の `MAX_CONN` 追い出しは
+  accept/close 時のみにして従来のタイミングを維持した（周期で実行すると待ち受け中の転送を
+  切ることがある。WS 側の整理＝無応答見切りと `TMWS_MAX_WS` 超過分は accept/close 時にも行う）
+- **WS keepalive**: 周期巡回（`start()` で `setInterval`、`stop()` で解除。間隔は `max(5000, TMWS_WS_PING_MS/2)`）で
+  生存接続へ PING を送り（`TMWS_WS_PING_MS` 既定 20000、0 で無効）、`TMWS_WS_STALE_MS`（既定 60000）
+  応答のない接続は `close(1001)` で解放する。`lastRx` はデータ受信・PING/PONG 受信・アプリフレーム受信で更新。
+  巡回は accept/close 時に加えて**周期的**に行うので、スリープで半分死んだ接続（close が届かない）も枠から抜ける。
+- **CLOSE 応答**（RFC 6455 §7.1.1）: クライアントの CLOSE フレームを受け取ったら同じコードで応答し
+  （不正コードは 1000 に丸める）、その後 TCP も閉じて枠を空ける。`sendCore()` は `_closed` 後に送らないため、
+  応答を流してから `_closed = true` にする順番が重要（先に閉じた扱いにすると応答がスキップされ、
+  ブラウザが CLOSING のまま留まった）。
+- **heartbeat への応答**: `SampleServer.js` は `cmd:'HB'` を受け取ると**送ってきた接続へだけ**
+  `{cmd:'HB', roomId, at}` を返す（他の参加者へは中継しない）。`wwwroot/const.js` の `cmds` にも `HB` を追加。
+
+### 108-3 クライアント側の改善（`ws_client.js`, `room_session.js`, `room_app.js`）
+
+- `WSClient` に**heartbeat**（既定 25 秒で `HB` を送る。サーバーが `cmds.HB` を持つ場合のみ有効）と
+  **無応答見切り**（`idleMs` 既定 60 秒。受信が止まったら `onStale` を呼んで自発的に閉じ、再接続へ進む）を追加。
+  Wi-Fi が切れた時に close もエラーも来ない「繋がっているように見える」状態を、長くとも 60+25 秒で抜けられる。
+- **無応答見切りは HB 応答を確認できた時だけ**有効（`WSClient.hbOk`。`room_session` が `cmd:'HB'` の
+  envelope を受信した時に立てる）。heartbeat を扱わないサーバーへつながった場合に、静かな部屋で
+  見切りが誤作動して再接続を繰り返さないため（HB 送出自体は無害なので続け、判定だけ止める）。
+- 再接続間隔（`reconnectMs`）に**ジッタ**（±25%・下限 200ms）を入れて、複数タブ/端末の再接続が
+  同じ瞬間にサーバーへ集中しないようにした。
+- `nudge()`: **タブが前面に戻った時**（`visibilitychange`）と **`window` の `online`** イベントで、
+  バックオフの待ちを飛ばしてただちに再接続を試みる（`room_session` が購読し `destroy()` で解除）。
+  端末スリープ解除後の「つながるまで数分かかる」を避けられる。
+- `onRetry(n, d)` で再接続の試行回数をセッションへ伝え、`_st.reconn` / `_st.retryN` / `_st.downAt` として保持する
+  （ミラータブへは `_snap` / `_applySnap` で引き継ぐ）。セッションは `'reconn'` / `'recovered'` イベントを出す
+  （`recovered` は切断が 3 秒以上続いた時だけ）。
+- **タブバッジのヒステリシス**（§5.2）: `online` → `ON`、切断直後（試行 1〜3 回目）→「**再接続中**」（`.ir-bdgrec`）、
+  試行 4 回目以降 → `OFF`。ON/OFF の点滅をやめ、現在の扱いを正直に示す。
+- **通知の間引き**: 「オフラインモードです」は offline が **3.5 秒**続いた時だけ出す（その間に再接続したら取り消し）。
+  数秒以上切断して戻った時だけ「接続を回復しました（x.x 秒）」を出す。初回から接続不能（`unreach`）なら即通知。
+- **ログイン進行モーダル**（`room_app.showBusy/busyStep/busyTick/closeBusy`）: `tryLogin()` は **どんな await より前**で
+  モーダルを出す（部屋開きが IndexedDB を待つ間も画面が無反応にならない）。ステップは
+  「サーバーに接続しています…」→「部屋の承認を待っています…」→「部屋の情報を読み込んでいます…」
+  （セッションの `open` / 認証完了で進む）、経過秒を表示し、**8 秒**を超えると「通信が弱い／端末の処理が
+  追いついていない可能性がある」旨の目安を出す。**中止**ボタンは `session.cancelLogin()` で採決待ちを取り消し、
+  通常の再試行 UI（`retryBox`）へ戻る（接続そのものは維持）。認証完了でモーダルは閉じる。
+
+### 108-4 検査と実測値
+
+- `browserTest/tests/ws-conn108.mjs`（Node のみ。設定違いでサーバーを 3 起動する）: **8/8 OK**。
+  `wsOpen108` / `wsSurvivesHttpBurst108`（既定上限でも 12 並列 × 3 ラウンド後に `readyState=1`）/
+  `httpLruStillActive108`（HTTP は従来通り閉じる）/ `zombieReaped108`（PONG を返さない接続が 8 秒以内に解放）/
+  `liveWsKept108`（ping 700ms・stale 2s でも生存接続は維持）/ `hbReplied108`（`at` がそのまま返る）/
+  `wsPingSent108`（PING を実際に送っている）/ `wsCapReap108`（`TMWS_MAX_WS=2` で 3 本目が切れる）。
+- `browserTest/tests/img-ws108.mjs`（Chromium と Firefox の両方、21 検査 OK）:
+  `busyShown108` `busyTitle108` `busyStepConn108` `busyHintHiddenEarly108` `busyStepProgress108` `busyGone108`
+  `busySlowHint108`（9 秒でヒント）`busyCancel108`（中止が `cancelLogin` を呼ぶ）`reconnBadge108` `reconnectBack108`
+  `noQuickOfflineToast108` `offlineToastNotYet108` `offlineToastSlow108` `recoveredToast108`（実測 5.0s）
+  `nudgeOnVisible108` `nudgeReconnected108` `hbRoundTrip108`（ブラウザ側 HB 2 往復・`lastRx` 前進）
+  `staleWatchdog108`（無応答見切り→別ソケットで再接続）`busyFitsMobile108`（390×844 でカードと中止ボタンが画面内）
+  `reconnBadgeMobile108` `reconnectBackMobile108`。
+- CLOSE 応答の実測（修正前 → 修正後、1 ページで `raw.close()`）:
+  修正前は `rs=2` が 4 秒以上続き close イベントなし（セッションは `online=true` のまま）→
+  修正後は **約 2.2 秒で `wsclient:close` → `ev:close` → `ev:reconn`（retryN=1）→ 約 3.2 秒で `ev:open`（online 復帰）**。
+  サーバーの graceful close ぶん約 2 秒のかかり方は残るが、再接続は確実に走る。
+- 低速回線・低スペック環境向けの運用（変更なし、有効なまま）: サーバー起動時に `TMWS_MAX_CONN=256` を与える（§85）、
+  モジュール要求をまとめるため単一ファイル版 `wwwroot/one/img_room_allinone.html` を使う。

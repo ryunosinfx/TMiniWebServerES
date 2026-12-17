@@ -376,6 +376,14 @@ body {
 	font-size: 12px;
 	background: var(--ir-off);
 }
+.ir-bdgrec { /* §108: 切断したが再接続試行中。OFF を点滅させず「再接続中」を出す */
+	display: inline-block;
+	padding: 2px 7px;
+	border-radius: 9px;
+	font-size: 12px;
+	background: var(--ir-sec);
+	color: #ffd27f;
+}
 .ir-sec {
 	margin: 10px 0;
 	padding: 8px 10px;
@@ -401,6 +409,62 @@ body {
 	min-height: 40px;
 }
 /* ---- モーダル（☓ 閉じるは右上） ---- */
+/* §108: ログイン中の進行モーダル（低速回線・低スペック端末では接続→承認→読込で十数秒かかることがある） */
+.ir-busy {
+	position: fixed;
+	inset: 0;
+	background: var(--ir-mdl);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	z-index: 120;
+	padding: 14px;
+}
+.ir-buycard {
+	background: var(--ir-mbx);
+	border: 1px solid var(--ir-line);
+	border-radius: 12px;
+	padding: 18px 20px;
+	max-width: 380px;
+	width: 100%;
+	text-align: center;
+}
+.ir-buysp {
+	width: 34px;
+	height: 34px;
+	margin: 0 auto;
+	border: 3px solid var(--ir-line);
+	border-top-color: var(--ir-accent);
+	border-radius: 50%;
+	animation: ir-spin 1s linear infinite;
+}
+@keyframes ir-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.ir-buysp {
+		animation-duration: 2.6s;
+	}
+}
+.ir-buyttl {
+	margin: 10px 0 4px;
+	font-size: 16px;
+}
+.ir-buystep {
+	font-size: 14px;
+	min-height: 20px;
+}
+.ir-buyel {
+	font-size: 12px;
+	margin-top: 4px;
+}
+.ir-buyhint {
+	font-size: 12px;
+	margin-top: 10px;
+	text-align: left;
+}
 .ir-mdl {
 	position: fixed;
 	inset: 0;

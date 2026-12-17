@@ -30,7 +30,7 @@ TMWS.withWS('/ws/test', async (websocket, u8a) => {
 });
 
 const Chat = {
-	cmds: { CHAT: 'C', ENTER: 'E', LEAVE: 'L' },
+	cmds: { CHAT: 'C', ENTER: 'E', LEAVE: 'L', HB: 'HB' }, // v2.67 §108: HB はアプリ側 heartbeat（下表参照）
 	duration: 30 * 60 * 60 * 1000,
 	rooms: {},
 	bl1: [],
@@ -132,13 +132,17 @@ TMWS.withWS('/ws/chat/<roomId>', async (ws, u8a, routeArgs) => {
 			if (!o.cmd || !o.userId) return (await ws.send({ msg: LH + 'CMD NOT FOUND!!!' })) && ws.close();
 			const uId = o.userId;
 			ps.userId = uId;
+			// v2.67 §108: HB は「まだこの接続でやり取りできるか」の確認。中継せず自接続へ 1 行だけ返す
+			// （ImageRoom 側は応答受信で生存確認し、半断線の Wi-Fi でも数秒で再接続に切り替えられる）
 			return o.cmd === Chat.cmds.CHAT
 				? Chat.chat(rId, uId, o.msg)
 				: o.cmd === Chat.cmds.ENTER
 					? await Chat.enterRoom(rId, uId, ws)
 					: o.cmd === Chat.cmds.LEAVE
 						? await Chat.leaveRoom(rId, uId, ws)
-						: null;
+						: o.cmd === Chat.cmds.HB
+							? await ws.send({ cmd: Chat.cmds.HB, roomId: rId, at: o.at || 0 })
+							: null;
 		} catch (e) {
 			D(e);
 		}

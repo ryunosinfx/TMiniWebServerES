@@ -509,7 +509,14 @@ export class RoomApp {
 			if (ctx.room.cr) Vw.add(tw, 'span', { class: 'ir-tabcr' }).textContent = I18N.t('lbl.cr') + ' ' + ctx.room.cr;
 			if (ctx.room.cr === ctx.uid && !ctx._keyCr) Vw.add(tw, 'span', { class: 'ir-tabcr bad' }).textContent = I18N.t('lbl.cr.nokey'); // v2.63 §104: 鍵なしの同名ログインは通常ユーザーである旨 // v2.34 §61
 			const st = ctx.session.state || {};
-			Badge(b, st.online ? 'ir-bdgon' : 'ir-bdgoff', st.online ? 'ON' : 'OFF');
+			// §108: 予期しない切断の直後は OFF にしない。「再接続中」を出し、試行が 4 回以
+			// 続いた時点しばらく繋がらないと判断して OFF に落とす（ON/OFF の点滅で
+			// 状態が読めない問題を避ける）
+			if (st.online) Badge(b, 'ir-bdgon', 'ON');
+			else if (st.reconn && (st.retryN || 0) <= 3) {
+				const bdr = Badge(b, 'ir-bdgrec', t('lbl.reconn'));
+				bdr.title = t('lbl.reconn.n').replace('{n}', String(st.retryN || 1));
+			} else Badge(b, 'ir-bdgoff', 'OFF');
 			if (st.mirror) Badge(b, 'ir-bdg', 'M');
 			Vw.click(b, () => this.activate(rid));
 		}
@@ -984,6 +991,9 @@ export class RoomApp {
 		return t.slice(QR_PREFIX.length).trim() || t; // TMIWR1:<pw> 形
 	}
 	async tryLogin({ rid, room, nb, uid, pw, mode, f }) {
+		// §108: タップした瞬間に進行表示を出す（openRoom が IndexedDB を待つ間も画面が変わらない状態にしない）
+		const busy0 = this.showBusy(rid);
+		if (busy0) busy0.rid = rid;
 		pw = RoomApp.pwFromField(pw);
 		if (room && room.pw && room.seedV !== 2) Toast(t('msg.seed.legacy')); // v2.11 §38: 更新前クライアント由来の旧 seed 部屋
 		if (!rid) rid = await this.ridOfNb(nb); // 新規参加: 既存でなければ room.json は書かない（room_session の authOk 時保存想定）
@@ -999,15 +1009,25 @@ export class RoomApp {
 		this.activate(rid);
 		let ok = false;
 		ctx._loginGave = false; // v2.55 §96: 再試行中のセッションは採決待ち帯を再び出せるようにする
+		// §108: ログインは「WS 接続 → 既存メンバーの承認 → room.json/鍵/索引の読み込み」で数秒〜十数秒
+		// かかることがある（低速回線・低スペック端末ではそれだけ画面が変わらない）。進行をモーダルで出す
+		ctx._loginPend = true;
+		const bsy = this.showBusy(rid); // §108: rid 確定後はこの部屋に対して中止できるようにする
+		if (bsy) bsy.rid = rid;
 		if (ctx.uid !== uid) { // v2.63 §104: ログイン名を変えて入り直した場合、アプリ側の作成者判定（ctx.uid）と鍵自認を組み直す
 			ctx.uid = uid;
 			ctx._keyCr = await this._crSelfCheck(ctx, ctx.room.claim);
 			ctx.session.keyCr = ctx._keyCr;
 		}
 		try {
+			this.busyStep('busy.conn');
 			ok = await ctx.session.login({ password: pw, mode, uid });
+			if (ok) this.busyStep('busy.load'); // §108: 認証後の読み込み（メタ・サムネイル）も待つ
 		} catch (e) {
 			ef(e, 'room_app.login');
+		} finally {
+			ctx._loginPend = false;
+			this.closeBusy(); // §108
 		}
 		if (!ok) {
 			ctx._loginGave = true; // v2.55 §96: 採決不 OK（retryBox 表示）中は帯と二重表示にしない
@@ -1027,6 +1047,51 @@ export class RoomApp {
 				await this._adoptKey(ctx, kd).catch(e => ef(e, 'room_app.adoptKey'));
 			}
 		}
+	}
+	// ---- §108: ログイン中の進行モーダル（閉じると中止。低速回線では時間がかかることを伝える）----
+	showBusy(rid) {
+		if (this._busy) return this._busy;
+		const el = Vw.add(Vw.gB(), 'div', { class: 'ir-busy', role: 'status', 'aria-live': 'polite' }),
+			card = Vw.div(el, { class: 'ir-buycard' }),
+			sp = Vw.add(card, 'div', { class: 'ir-buysp' }),
+			ttl = Vw.add(card, 'h3', { class: 'ir-buyttl' }),
+			step = Vw.add(card, 'div', { class: 'ir-buystep' }),
+			elap = Vw.add(card, 'div', { class: 'ir-buyel ir-mut' }),
+			hint = Vw.add(card, 'div', { class: 'ir-buyhint ir-mut', hidden: '' }),
+			row = Vw.div(card, { class: 'ir-row' }),
+			cancel = Vw.btn(row, { class: 'ir-btn' });
+		ttl.textContent = t('busy.title');
+		cancel.textContent = t('btn.busy.cancel');
+		hint.textContent = t('busy.slow');
+		Vw.click(cancel, () => { // 中止: 採決待ちをやめて再試行 UI へ（接続そのものはセッション側が維持）
+			const ctx = this.rooms.get(this._busy ? this._busy.rid : rid); // 押された時点の部屋で判断する
+			if (ctx && ctx.session) ctx.session.cancelLogin();
+			if (this._busy) this._busy.cancelled = true;
+			Toast(t('msg.busy.cancel'));
+		});
+		this._busy = { el, step, elap, hint, t0: Date.now(), tm: null, rid, cancelled: false };
+		this.busyStep('busy.conn');
+		this.busyTick();
+		this._busy.tm = setInterval(() => this.busyTick(), 1000);
+		return this._busy;
+	}
+	busyStep(key) {
+		if (!this._busy) return;
+		this._busy.step.textContent = t(key);
+		this._busy.step.dataset.k = key;
+	}
+	busyTick() {
+		const b = this._busy;
+		if (!b) return;
+		const ms = Date.now() - b.t0;
+		b.elap.textContent = t('busy.elapsed').replace('{s}', (ms / 1000).toFixed(0));
+		if (ms >= 8000) b.hint.hidden = false; // §108: 8 秒を超えたら原因の目安を出す
+	}
+	closeBusy() {
+		if (!this._busy) return;
+		if (this._busy.tm) clearInterval(this._busy.tm);
+		Vw.rm(this._busy.el);
+		this._busy = null;
 	}
 	retryBox(ctx) {
 		const m = this.main;
@@ -1682,14 +1747,35 @@ export class RoomApp {
 		};
 		// ---- セッションイベント（§12 Toast/強制ログアウト）----
 		ctx.session.on('open', () => {
+			if (ctx._offT) {
+				clearTimeout(ctx._offT); // §108: 短時間の切断で通知を出さないように取り消す
+				ctx._offT = null;
+			}
+			if (this._busy && this._busy.rid === rid && ctx._loginPend) this.busyStep('busy.auth'); // §108
 			this.renderTabs();
-			this.paintAuthWait(ctx); // v2.55 §96: 再接続で採決待ちに戻る状態を帯で示す
+			this.paintAuthWait(ctx); // v2.55 §96: 再接続で採決待ちに戻る状態を示す
 			if (ctx.cal) ctx.cal.refresh();
 		});
 		ctx.session.on('close', d => {
 			this.renderTabs();
 			this.paintAuthWait(ctx); // v2.55 §96: 切断中は帯を引っ込める（offline 継続は §9.7）
-			Toast(t('msg.offline') + (d && d.unreach ? t('msg.ws.unreach') : '')); // §9.7 オフライン継続 / v2.29 §56: 接続不能は接尾
+			// §108: Wi-Fi 実環境では切断→再接続を数十秒おきに繰り返すことがある。毎回「オフラインです」を
+			// 出すと何が起きたか読めないので、3.5 秒以上 offline が続いたときだけ通知する
+			if (d && d.unreach) Toast(t('msg.offline') + t('msg.ws.unreach')); // v2.29 §56: 初回から接続不能
+			else if (!ctx._offT)
+				ctx._offT = setTimeout(() => {
+					ctx._offT = null;
+					if (!(ctx.session.state || {}).online) Toast(t('msg.offline'));
+				}, 3500);
+		});
+		ctx.session.on('reconn', () => this.renderTabs()); // §108: 「再接続中 n」に更新
+		ctx.session.on('recovered', pl => {
+			// §108: 切断から数秒以上経って戻ったことだけ伝える（一瞬の再接続は無音）
+			if (ctx._offT) {
+				clearTimeout(ctx._offT);
+				ctx._offT = null;
+			}
+			Toast(t('msg.ws.recovered') + ' ' + (((pl && pl.down) || 0) / 1000).toFixed(1) + 's');
 		});
 		ctx.session.on('authOk', () => {
 			this.usageDirty();

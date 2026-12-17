@@ -43,7 +43,9 @@ export class RoomSession {
 		this.jGen = 0; // J フレームの gen（§9.7 再接続時 gen++。roomLogin 状態に永続化）
 		this.onFrame = N; // 追加フック（契約外・報告済み）: データ系フレーム (M/S/T/X) のモジュールへの配線
 		this.lastWarn = N; // xorig 不一致 C など「警告表示」用（UI が lastWarn を参照、§6.6/§8.3）
-		this._st = { online: F, authed: F, participants: [], mode: this.mode, mirror: T };
+		// §108 追加: reconn/retryN/downAt は「切断したが再接続試行中」の判定用（UI が ON/OFF を
+		// ちらつかせず「再接続中」として示すため）。downAt は切断開始時刻（回復通知の長さ判定に使う）
+		this._st = { online: F, authed: F, participants: [], mode: this.mode, mirror: T, reconn: F, retryN: 0, downAt: 0 };
 		this._ev = new Map();
 		this._seenA = new Set(); // 処理済み anonce（メンバー側・セッション中保持、§6.2）
 		this._login = N; // 参加側の採決待ち {anonce, need:Set, got:Set, tries, res}
@@ -161,7 +163,7 @@ export class RoomSession {
 	}
 	_snap() {
 		// オーナー: BC へ状態スナップショット配信（§9.12 ミラーはこれで描画）
-		if (this._owner) this._bcPost({ t: 'snap', s: { online: this._st.online, authed: this._st.authed, participants: this._st.participants.map(x => ({ uid: x.uid, t: x.t, md: x.md })), mode: this._st.mode } });
+		if (this._owner) this._bcPost({ t: 'snap', s: { online: this._st.online, authed: this._st.authed, participants: this._st.participants.map(x => ({ uid: x.uid, t: x.t, md: x.md })), mode: this._st.mode, reconn: this._st.reconn, retryN: this._st.retryN } }); // §108: reconn/retryN もミラーへ
 	}
 	_applySnap(sn) {
 		if (this._owner || !sn) return;
@@ -171,6 +173,8 @@ export class RoomSession {
 		this._st.online = !!sn.online;
 		this._st.authed = !!sn.authed;
 		this._st.mode = sn.mode || this._st.mode;
+		this._st.reconn = !!sn.reconn; // §108: ミラータブも同じ「再接続中」表示にする
+		this._st.retryN = sn.retryN || 0;
 		if (sn.online || sn.authed) this._hadSession = T;
 		if (!this._mirrorAnnounced) {
 			this._mirrorAnnounced = T;
@@ -183,6 +187,18 @@ export class RoomSession {
 	}
 	// ---- 内部: BC（imgroom.session.<rid>）----
 	_start() {
+		// §108: スマホはスリープ/Wi-Fi 切替/タブ切替で TCP が切れる（close が飛ぶことも飛ばないこともある）。
+		// 画面が戻った時・ネットワーク復帰時はバックオフの待ちを飛ばしてただちに再接続しに行く
+		if (typeof document !== 'undefined' && !this._netVis) {
+			this._netVis = () => {
+				if (document.visibilityState === 'visible' && this.ws) this.ws.nudge();
+			};
+			this._netOn = () => {
+				if (this.ws) this.ws.nudge();
+			};
+			document.addEventListener('visibilitychange', this._netVis);
+			if (typeof window !== 'undefined') window.addEventListener('online', this._netOn);
+		}
 		try {
 			if (typeof BroadcastChannel !== 'undefined') {
 				this._bc = new BroadcastChannel('imgroom.session.' + this.rid);
@@ -326,6 +342,17 @@ export class RoomSession {
 		this.ws.onOpen = () => this._onWSOpen();
 		this.ws.onClose = o => this._onWSClose(o);
 		this.ws.onMessage = d => this._onWSMsg(d);
+		// §108: 再接続の試行回数を知っていると UI が「OFF」ではなく「再接続中 n 回目」と出せる
+		this.ws.onRetry = (n, d) => {
+			this._st.reconn = T;
+			this._st.retryN = n;
+			this._snap();
+			this._emit('reconn', { n, d });
+		};
+		this.ws.onStale = () => {
+			this.lastStale = Date.now(); // §108: 無応答で見切った時刻（診断表示用）
+			this._emit('stale', N);
+		};
 		return this.ws.connect();
 	}
 	_wireTransfer() {
@@ -333,7 +360,13 @@ export class RoomSession {
 		if (this.transfer && this.transfer.onNeedBody === N) this.transfer.onNeedBody = () => Promise.resolve(N);
 	}
 	_onWSOpen() {
-		this._everOnline = true; // v2.29 §56: 一度でも open した履歴（接続不能通知の判定）
+		this._everOnline = true;
+		// §108: 再接続で戻った。切断が数秒以上続いていれば 'recovered'（UI は回復通知を出せる）
+		const down = this._st.downAt ? Date.now() - this._st.downAt : 0;
+		this._st.reconn = F;
+		this._st.retryN = 0;
+		this._st.downAt = 0;
+		if (down >= 3000) this._emit('recovered', { down }); // v2.29 §56: 一度でも open した履歴（接続不能通知の判定）
 		this._wireTransfer(); // open 時に transfer 接続（受信 feed は onMessage 経由。onNeedBody 既定のみ注入）
 		this._st.online = T;
 		this._emit('open', N);
@@ -346,7 +379,14 @@ export class RoomSession {
 	}
 	_onWSClose(o) {
 		this._st.online = F;
-		if (o && o.intentional) return; // leave() 由来
+		if (o && o.intentional) { // 自発の切断（leave・他タブへの権限移譲など）は再接続状態にしない
+			this._st.reconn = F;
+			this._st.retryN = 0;
+			this._st.downAt = 0;
+			return;
+		}
+		this._st.reconn = T; // §108: 予期しない切断 → 再接続試行中（WSClient.onRetry で retryN 更新）
+		if (!this._st.downAt) this._st.downAt = Date.now();
 		if (!this._everOnline) {
 			if (this.ws && String(this.ws.url || '').startsWith('wss:') && !this._certHinted) { // §71: オレオレ wss 初回失敗→信頼設定案内（1 度だけ）
 				this._certHinted = T;
@@ -374,6 +414,10 @@ export class RoomSession {
 		}
 		// サーバ中継 envelope: 送出 {cmd,userId,msg} → 中継は {userId,msg}(cmd は除去、SampleServer Chat.chat)。
 		// 人間向け入室アナウンス等の非 JSON msg は後段の parse/feed で自然に破棄される。
+		if (env && env.cmd === 'HB') { // v2.67 §108: heartbeat への応答（自接続のみ）。扱いのあるサーバーだと
+			if (this.ws) this.ws.hbOk = T; // わかったので無応答見切りを有効にしてよい。部屋配信ではない
+			return;
+		}
 		if (!env || typeof env !== 'object' || (env.cmd !== 'C' && env.cmd !== undefined) || typeof env.msg !== 'string') return;
 		const from = env.userId;
 		if (!from || from === this.uid) return; // 同一 uid（他タブ含む自タブ由来）のエコーは無視。状態は送信中に自前適用
@@ -743,11 +787,20 @@ export class RoomSession {
 				} catch (e) { /* 二重 close 無視 */ }
 			}, 0);
 		}
+		if (typeof document !== 'undefined' && this._netVis) { // §108
+			document.removeEventListener('visibilitychange', this._netVis);
+			if (typeof window !== 'undefined') window.removeEventListener('online', this._netOn);
+			this._netVis = N;
+			this._netOn = N;
+		}
 		this._ev.clear();
 		this.onFrame = N;
 		this.transfer = N;
 		this._hist = {};
 		this._seenA.clear();
+	}
+	cancelLogin() { // v2.67 §108: 進行モーダルの「中止」。採決待ちをやめて再試行 UI へ戻す（接続は維持）
+		this._loginCancel();
 	}
 	_loginCancel() {
 		if (this._wT) {
