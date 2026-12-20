@@ -109,18 +109,32 @@ export class ImgProc {
 	 * @param {Blob} sheetBlob @param {number} cols @param {number} rows @param {number} px @param {number} q
 	 * @returns {Promise<Blob[]>} image/jpeg の配列
 	 */
-	static async slice(sheetBlob, cols, rows, px, q) {
+	static async slice(sheetBlob, cols, rows, px, q, stop) {
 		const src = await ImgProc.load(sheetBlob);
 		const out = [];
+		// v2.70 §111: 32 セル分をまとめて main で回すと低スペックスマホの入力が詰まる。
+		// キャンバスは使い回し、数セルごとにマクロタスクへ譲り、stop() が true を返したら
+		// 途中でやめて null を返す（呼び出し側は結果を捨て、次の描画でやり直す）
+		const { c, ctx } = ImgProc._canvas(px, px);
+		let n = 0;
 		for (let r = 0; r < rows; r++) {
+			if (stop && stop()) {
+				src.close && src.close();
+				return null;
+			}
 			for (let col = 0; col < cols; col++) {
-				const { c, ctx } = ImgProc._canvas(px, px);
+				ctx.clearRect(0, 0, px, px);
 				ctx.drawImage(src, col * px, r * px, px, px, 0, 0, px, px);
 				out.push(await ImgProc._toBlob(c, 'image/jpeg', q));
+				if (++n % 4 === 0) await ImgProc._yield();
 			}
 		}
 		src.close && src.close();
 		return out;
+	}
+	// v2.70 §111: 重いループから一度ブラウザへ戻す（rAF は非表示タブで発火しないので macro task）
+	static _yield() {
+		return new Promise(r => setTimeout(r, 0));
 	}
 
 	/** ArrayBuffer → Blob（mime 既定 application/octet-stream）。 */

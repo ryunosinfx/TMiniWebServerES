@@ -1871,8 +1871,25 @@ export class RoomApp {
 		});
 		ctx.session.on('mirror', () => this.renderTabs()); // §9.12 ミラータブ
 		ctx.session.on('takeover', () => this.renderTabs()); // セッション権継承
-		ctx.collection.on('changed', () => {
+		ctx.collection.on('changed', ev => {
 			this.usageDirty(); // §9.11 画像変更イベント
+			// v2.70 §111: manifest が自房で変わったとき、シート再生成＋M 再周知を
+			// 15 秒点検（thumbScan）や UI アップロード経路に頼っていた。API 直接 share などでは
+			// 対方に永く届かず、サムネイルが空白/遅延する要因になっていたためここで起こす。
+			// 大規模（§90 と同じ 5000 上限）では従来どおり点検に任せて O(n) を乱発しない。
+			const ch = ev && (ev.added && ev.added.length || ev.removed && ev.removed.length);
+			if (ch && ctx.sheet && ctx.collection.manifest.length <= 5000) {
+				if (ctx._mrbT) clearTimeout(ctx._mrbT);
+				ctx._mrbT = setTimeout(() => {
+					ctx._mrbT = 0;
+					if (ctx.dead || !ctx.sheet) return;
+					ctx.sheet.rebuild(ctx.collection.manifestEntries())
+						.catch(e => ef(e, 'room_app.mrb'))
+						.then(() => {
+							if (!ctx.dead && this.active === ctx.rid && ctx.cal) ctx.setItems();
+						});
+				}, 300);
+			}
 			if (ctx.cal) ctx.setItems();
 		});
 		ctx.sheet.on('sheets', (uid, idx) => {
@@ -2122,7 +2139,8 @@ export class RoomApp {
 		this._tagPaintFilter(ctx);
 		const calHost = Vw.div(zone, {});
 		if (!ctx.cal) {
-			ctx.cal = new RoomCalendar({ parent: calHost, cfg: this.cfg, collection: ctx.collection, slices: { slicesOf: (u, i) => ctx.sheet.slicesOf(u, i) }, transfer: ctx.transfer, img: { bodyOf: h10 => this.bodyOf(h10) }, keep: ctx.mode === 'keep', afterBody: (h10, ab) => this.keepAdopt(ctx, h10, ab),
+			ctx.cal = new RoomCalendar({ parent: calHost, cfg: this.cfg, collection: ctx.collection, slices: { slicesOf: (u, i, o) => ctx.sheet.slicesOf(u, i, o), thumbOf: h => ctx.sheet.thumbOf(h), setThumb: (h, b) => ctx.sheet.setThumb(h, b) }, // v2.70 §111: 中断（stop）と 128px thumb 使い回しのため slices はアダプタ
+			transfer: ctx.transfer, img: { bodyOf: h10 => this.bodyOf(h10) }, keep: ctx.mode === 'keep', afterBody: (h10, ab) => this.keepAdopt(ctx, h10, ab),
 				// v2.24 §51: 表示トグル/列設定の永続（ブラウザ保存・全部屋共通）と表示設定ダイアログ
 			onCfg: (k, v) => {
 					this.cfg[k] = v;
@@ -2249,6 +2267,7 @@ export class RoomApp {
 			if (ctx.transfer) ctx.transfer.destroy(); // v1.3.1 C2: 転送状態・タイマ・待機の解放
 			if (ctx._mTmr) clearTimeout(ctx._mTmr); // L5: M バースト遅延
 			if (ctx._srT) clearTimeout(ctx._srT); // v2.43 §80
+			if (ctx._mrbT) clearTimeout(ctx._mrbT); // v2.70 §111
 			if (ctx._tscT) clearInterval(ctx._tscT); // v2.50 §90: サムネイル定期点検の停止
 			if (ctx.thumbPull) ctx.thumbPull.dispose(); // v2.52 §92
 			if (ctx.peerMap) ctx.peerMap.clear(); // M2

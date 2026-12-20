@@ -510,32 +510,58 @@ export class SheetRoom {
 		if (old && old.h !== h) await this._rmSheet(old.uid, old.idx, old.h);
 		this.index.set(`${loc.uid}.${loc.idx}`, { uid: loc.uid, idx: loc.idx, h, total: n || this._per() });
 		this._dropCells(loc.uid, loc.idx);
-		const blobs = await this.slices2(loc.uid, loc.idx);
+		const blobs = (await this.slices2(loc.uid, loc.idx)) || [];
 		this._emit('sheets', loc.uid, loc.idx, blobs);
 	}
-	async slices2(uid, idx) {
+	async slices2(uid, idx, opts = {}) { // v2.70 §111: opts.stop で中断（中断時は null。cache しない）
 		const cols = this.cfg.GRID_COLS, rows = this.cfg.GRID_ROWS;
 		const rec = this.index.get(`${uid}.${idx}`);
 		if (!rec || !rec.h) return []; // 未所持（OPFS.r は未存在時 mkFile で空ファイル生成するため先行確認必須）
 		const p = STORAGE.sheet(this.rid, uid, idx, rec.h);
 		if (!(await OPFS.isEf(p))) return [];
 		const ab = await OPFS.r(p);
-		const blobs = await this.ip.slice(ImgProc.ab2blob(ab, this.cfg.SHEET_FMT), cols, rows, this.cfg.THUMB_BASE_PX || 96, this.cfg.SHEET_Q);
+		const blobs = await this.ip.slice(ImgProc.ab2blob(ab, this.cfg.SHEET_FMT), cols, rows, this.cfg.THUMB_BASE_PX || 96, this.cfg.SHEET_Q, opts.stop);
+		if (!blobs) return null; // 中断: 途中結果は捨てて次にやり直す
 		this.cells.set(`${uid}.${idx}`, blobs);
 		return blobs;
 	}
 
 	// ---- 表示用スライス ----
-	async slicesOf(uid, idx) {
+	async slicesOf(uid, idx, opts = {}) {
 		const key = `${uid}.${idx}`;
 		const hit = this.cells.get(key);
 		if (hit) return hit;
 		if (!this.index.has(key)) return [];
-		try {
-			return await this.slices2(uid, idx);
-		} catch (e) {
-			return cb(w('sheet_room: slicesOf 失敗', uid, idx, e && e.message)), [];
+		// v2.70 §111: 同じシートの 32 セル分解は 1 回に寄せる。可視コマが同じシートを指すと
+		// 従来はコマ数だけ分解が走り、スマホではその間スレッドが塞がった。
+		// 実行中 Promise を共有し、中断判定（stop）は **待っている全員**が古くなったときだけ
+		// 有効にする（一人の窓外で他人の分解を殺すと、そのシートを使う他コマが空白になる）。
+		if (!this._slp) this._slp = new Map();
+		let run = this._slp.get(key);
+		if (!run) {
+			const stops = new Set(),
+				rec = { stops };
+			rec.p = this.slices2(uid, idx, {
+				stop: () => {
+					if (this.dead) return true;
+					for (const f of stops) if (!f()) return false; // まだ見るコマが残っている
+					return true;
+				},
+			}).then(b => b || []).catch(e => {
+				w('sheet_room: slicesOf 失敗', uid, idx, e && e.message);
+				return [];
+			});
+			run = rec;
+			this._slp.set(key, run);
+			run.p.then(() => {
+				if (this._slp.get(key) === run) this._slp.delete(key);
+			});
 		}
+		if (typeof opts.stop === 'function') run.stops.add(opts.stop);
+		return run.p;
+	}
+	thumbOf(h10) {
+		return this._thumbOf(h10); // v2.70 §111: 表示側の遅延生成も同じ 128px thumb を使い回す（setThumb は既存のをそのまま使う）
 	}
 	// SliceCache 併用: 同一セルの objectURL を再利用して返す（呼び出し側は destroy で revoke）
 	sliceUrl(uid, idx, p) {

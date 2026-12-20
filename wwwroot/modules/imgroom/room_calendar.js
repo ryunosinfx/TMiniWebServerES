@@ -63,6 +63,7 @@ export class RoomCalendar {
 		this.sc = new SliceCache(); // サムネイル専用 objectURL キャッシュ
 		this.wanted = new Set(); // 現在望まれている objectURL key（非同期解決の取り違え防止）
 		this.fetches = new Map(); // h10 -> Promise（多重 fetch 防止）
+		this._gen = 0; // v2.70 §111: 描画世代。ユーザー操作で進み、古い世代の解像作業は途中放棄
 		this._pt = 0; // schedulePass のスロットルタイマ
 		this._bx = null; // CalView のスクロールコンテナ（reb で差し替わる）
 		this._sf = null; // scroll リスナ（removeEventListener 用）
@@ -201,6 +202,7 @@ export class RoomCalendar {
 			// （soft 経路）。ここでは添付源が変わったコマの .ir-thumb 内側だけを更新する。
 			// el と項目が対応しない／soft 不可なら従来再構築（作り直し）へ退避する。
 			if (this.cal.setItems(v, true) && this._softSync(v)) this.cal.setItems(v);
+			else this._gen++; // v2.70 §111: 作り直し＝モード・項目構成が変わったので古い世代のデコードは放棄する
 		}
 		this.bindScroll();
 		this.schedulePass();
@@ -216,6 +218,7 @@ export class RoomCalendar {
 		// v2.54 §95: 相手シート（uid.idx）の再交換でスライス内容が変わった場合の無効化。
 		// soft 反映では el を保持するため、従来（窓外化時の releaseThumb）に暗黙的だった
 		// data:URL の取り下げをこの手で行わないと古いサムネイル残りになる
+		this._gen++; // v2.70 §111: シートの中身が変わったので、古い切出しの続きは走らせない
 		const pre = `irc:${uid}.${idx}.`;
 		for (const el of this.mounts.values()) {
 			const t = el._irc ? el : el.querySelector ? el.querySelector('.ir-thumb') : null;
@@ -257,6 +260,7 @@ export class RoomCalendar {
 		}
 		this.md = m;
 		for (const [k, b] of this._modeBtns) Vw.tC(b, 'on', k === m); // .ir-calmode.on（CSS）
+		this._gen++; // v2.70 §111: 日/週/月の切替は画面構成が変わる。前の生成途中分は放棄して描き直す
 		if (this.cal) this.cal.setMode(m);
 		this.bindScroll();
 		this.schedulePass();
@@ -269,6 +273,7 @@ export class RoomCalendar {
 			return;
 		}
 		this._tpx = v;
+		this._gen++; // v2.70 §111: サムネサイズ変更も同様に中断→再描画
 		this.cfg.THUMB_PX = v;
 		if (this.cal) {
 			this.cal.destroy();
@@ -326,9 +331,13 @@ export class RoomCalendar {
 		window.addEventListener('scroll', this._sf, { passive: true });
 	}
 
-	schedulePass() {
+	schedulePass(delay) {
 		if (this.dead || this._pt) return;
-		this._pt = setTimeout(() => { this._pt = 0; this.winPass(); }, PASS_MS);
+		// v2.70 §111: 予算で扱い切れなかった分は短い遅延で続行する（既定は従来の 80 ms）
+		this._pt = setTimeout(() => {
+			this._pt = 0;
+			this.winPass();
+		}, typeof delay === 'number' ? delay : PASS_MS);
 	}
 
 	winPass() {
@@ -345,6 +354,12 @@ export class RoomCalendar {
 		// v2.60 §101: 節内のスロット窓（CalView.rewindow）を先に進める。詰め直された行の項目は
 		// isConnected=false で mounts から回収され、新しい可視行だけが下の帯判定で実体化する。
 		if (this.cal && typeof this.cal.rewindow === 'function') this.cal.rewindow();
+		// v2.70 §111: 実体化は 1 パス THUMB_PASS_MS（既定 6 ms）まで。扱い切れなかった分は
+		// 次のパスへ回す（スマホでスクロール・タップがサムネイル生成に詰まりめないため）
+		const t0 = Date.now(),
+			bud = this.cfg.THUMB_PASS_MS || 6;
+		let over = false, // v2.70 §111: 予算超過フラグ
+			late = false; // v2.70 §111: 再試行予約待ちのコマがある
 		const bb = box.getBoundingClientRect(),
 			ih = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0,
 			legacy = ih <= 0, // 寸法が取れない環境（headless 例外）では従来の箱矩形に退避
@@ -370,9 +385,18 @@ export class RoomCalendar {
 			}
 			const t = sr ? Math.max(vt, sr.top) : vt,
 				b = sr ? Math.min(vb, sr.bottom) : vb;
-			if (r.bottom > t - WIN_PAD_PX && r.top < b + WIN_PAD_PX) this.buildThumb(tEl);
-			else this.releaseThumb(tEl);
+			if (r.bottom > t - WIN_PAD_PX && r.top < b + WIN_PAD_PX) {
+				if (over) continue; // v2.70 §111: 予算を超えた分は次のパスで実体化する
+				if (r.retryAt && r.retryAt > Date.now()) {
+					late = true;
+					continue; // 未取得の再試行時刻まで待って埋める
+				}
+				this.buildThumb(tEl);
+				if (Date.now() - t0 > bud) over = true;
+			} else this.releaseThumb(tEl);
 		}
+		if (over) this.schedulePass(16);
+		else if (late) this.schedulePass(2000);
 	}
 
 	renderItem(it) {
@@ -518,6 +542,10 @@ export class RoomCalendar {
 		const r = el._irc;
 		if (r.built) return;
 		r.built = true;
+		const g = this._gen || 0; // v2.70 §111: この実体化の世代。窓外解除（releaseThumb）や再構築で -1／進んだ世代になると作業を放棄する
+		r.gen = g;
+		r.retryAt = 0;
+		const stale = () => this.dead || r.gen !== g || !r.built || !el.isConnected;
 		if (this.badgeOn) this.paintBadges(el); // v2.59 §100: タグバッジ（.ir-tgline + 最大 5 子）も可視帯のみで生成
 		const t = r.it.thumb;
 		if (t && t.uid != null && t.idx != null && t.cell != null && this.sl && typeof this.sl.slicesOf === 'function') {
@@ -525,12 +553,24 @@ export class RoomCalendar {
 			const url = this.sc.get(key);
 			if (url) { this.setSrc(el, url, key); return; }
 			this.wanted.add(key);
-			Promise.resolve(this.sl.slicesOf(t.uid, t.idx)).then(async blobs => {
-				// 未取得シート（[]）は transfer 経由の交換を待たず空白。Badge 進捗なし
-				if (this.dead || !r.built || !this.wanted.has(key) || !el.isConnected) return;
+			Promise.resolve(this.sl.slicesOf(t.uid, t.idx, { stop: stale })).then(async blobs => {
+				if (stale()) {
+					this.wanted.delete(key);
+					return;
+				}
 				const b = blobs && blobs[t.cell];
-				if (b) this.setSrc(el, await this.sc.set(key, b), key);
-			}).catch(() => { /* 空白のまま（次入室で再試行） */ });
+				if (b) {
+					this.wanted.add(key);
+					this.setSrc(el, await this.sc.set(key, b), key);
+					return;
+				}
+				// v2.70 §111: シート未着・分解中断で [] が返ったコマは **空白固定にしない**。
+				// built を戻して 4 秒後に再試行する（M→T→S の到着順や世代変更で取りこぼしても
+				// 自力で埋まる。従来の救済は sheets イベントと soft 反映頼みだった）
+				r.built = false;
+				r.retryAt = Date.now() + 4000;
+				this.wanted.delete(key);
+			}).catch(() => { /* 空白のまま（再試行予約には入れない） */ });
 		} else {
 			this.genFromBody(el); // thumb 索引なし: body から ImgProc.thumb 遅延生成
 		}
@@ -539,13 +579,34 @@ export class RoomCalendar {
 	async genFromBody(el) {
 		// img.bodyOf（注入）で本体 Blob が取れる場合のみ遅延生成。取れなければ空白 placeholder
 		const r = el._irc;
+		const g = this._gen || 0;
+		r.gen = g;
+		const stale = () => this.dead || r.gen !== g || !r.built || !el.isConnected;
+		const key = `irb:${r.it.h10}`;
 		try {
 			if (!this.img || typeof this.img.bodyOf !== 'function') return;
+			// v2.70 §111: 同じ h10 の生成を繰り返さない（①表示 cache、②部屋単位の 128px thumb を流用）
+			const cu = this.sc.get(key);
+			if (cu) {
+				this.wanted.add(key);
+				this.setSrc(el, cu, key);
+				return;
+			}
+			if (this.sl && typeof this.sl.thumbOf === 'function') {
+				const tb0 = await this.sl.thumbOf(r.it.h10);
+				if (tb0) {
+					if (stale()) return;
+					this.wanted.add(key);
+					this.setSrc(el, await this.sc.set(key, tb0), key);
+					return;
+				}
+			}
+			if (stale()) return;
 			const body = await this.img.bodyOf(r.it.h10);
-			if (this.dead || !r.built || !el.isConnected) return;
+			if (stale()) return;
 			const tb = body && await ImgProc.thumb(body, this.cfg.THUMB_BASE_PX || 128); // v1.6 §20: 基準 128 で生成し表示は --ir-thumb で縮小
-			if (this.dead || !r.built || !el.isConnected || !tb) return;
-			const key = `irb:${r.it.h10}`;
+			if (stale() || !tb) return;
+			if (this.sl && typeof this.sl.setThumb === 'function') this.sl.setThumb(r.it.h10, tb); // 次回とシート再構築で使い回す
 			this.wanted.add(key);
 			this.setSrc(el, await this.sc.set(key, tb), key);
 		} catch (e) { /* 空白のまま */ }
@@ -567,6 +628,8 @@ export class RoomCalendar {
 		}
 		if (!r.built && !r.img && !r.key) return;
 		r.built = false;
+		r.gen = -1;
+		r.retryAt = 0; // v2.70 §111: 窓外＝ユーザーがそこを見なくなった。走っているデコード／スライスは捨てる
 		if (r.img) { Vw.rm(r.img); r.img = null; }
 		if (r.key) { this.wanted.delete(r.key); this.sc.release(r.key); r.key = null; }
 	}

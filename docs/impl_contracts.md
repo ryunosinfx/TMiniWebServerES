@@ -122,6 +122,7 @@ ImgProc.load(blob) -> Promise<ImageBitmap|HTMLImageElement>   // createImageBitm
 ImgProc.thumb(blob, px) -> Promise<Blob jpeg>                  // center-crop 正方形 → px
 ImgProc.collage(cellBlobs[], cols, rows, px, q) -> Promise<Blob jpeg>  // 空スロットは白
 ImgProc.slice(sheetBlob, cols, rows, px, q) -> Promise<Blob[]>
+  .slice(sheetBlob, cols, rows, px, q, stop) -> Promise<Blob[]|null>  // v2.70 §111: stop() で中断（中断時 null）。キャンバス使い回し・4 セルごとにマクロタスクへ譲る
 ImgProc.ab2blob(ab, mime) / ImgProc.blob2ab(blob)
 SliceCache: set(key, blob)->objectURL, get(key)->url|null, release(key), releaseAll()
 ```
@@ -194,7 +195,7 @@ I18N.onChange = fn                   // 言語切替時の再描画回调
 ```
 export const CFG = { GRID_COLS:4, GRID_ROWS:8, THUMB_PX:96, SHEET_FMT:'image/jpeg', SHEET_Q:0.72,
   CHUNK_RAW:8192, CHUNK_GAP_MS:100, IN_TRANSFERS:1, OUT_TRANSFERS:2, REQ_TIMEOUT:8000, STALL_MS:10000,
-  MAX_RETRY:2, SHEET_BCAST_MIN_MS:30000, SHEET_JITTER_MS:10000, TRASH_KEEP_DAYS:30, ZIP_CHUNK_MB:10,
+  MAX_RETRY:2, THUMB_PASS_MS:6, SHEET_BCAST_MIN_MS:30000, SHEET_JITTER_MS:10000, TRASH_KEEP_DAYS:30, ZIP_CHUNK_MB:10,
   CAL_WINDOW_PAGES:3, MAX_IMG_BYTES:2*1024*1024, HASH_ROUNDS:10, PW_BITS:512, CAL_VIEW:'month',
   QR_SIZE_PX:256, QR_CORRECT_LEVEL:'H', QR_VERIFY_RETRY:8 }
 export const IR = { W:'W', O:'O', C:'C', J:'J', B:'B', M:'M', S:'S', T:'T', Q:'Q', H:'H', A:'A', G:'G', X:'X' }
@@ -240,6 +241,8 @@ new SheetRoom({ rid, uid, store(HashStore), img(ImgProc), cfg, sendFrame })
   .diffMine(genPeers) -> pages[]              // M ページ（送信済み差分）
   .onM(mframe, fromUid) -> Promise<void>      // 受信→差分計算→p2p_file でシート本体交換→スライス保存→'sheets' イベント回调
   .on('sheets', fn(uid, idx, sliceBlobs[]))
+  .slicesOf(uid, idx, {stop}) -> Promise<Blob[]>  // v2.70 §111: 同一シートの 32 セル分解は実行中 Promise を共有（可視コマ N 個で N 回走った）。stop() が true の行で中断し []
+  .thumbOf(h10) / .setThumb(h10, blob)             // v2.70 §111: 128px thumb を部屋単位で使い回す（表示の遅延生成とシート再構築が同じ源）
 ```
 
 ### collection.js — `export class Collection`
@@ -261,6 +264,8 @@ new Collection({ rid, uid, store(HashStore), session(RoomSession) })
 ```
 new RoomCalendar({ parent, cfg, cal(CalView), slices(SliceCache), collection, transfer, session, keep, afterBody }) // keep/afterBody v2.13 §40: 本体取得のローカル優先+取得後永続化フック
   .setItems(items)  // collection.roomItems()（v2.54 §95: 構造不変なら el・スクロール保持の soft 反映）
+  // v2.70 §111: 描画世代 this._gen を setItems（作り直し）/setMode/setThumbPx/dropSlices で進める。
+  // buildThumb/genFromBody は stop() として突き合わせ、releaseThumb で -1（窓外＝見なくなったコマの途中作業を捨てる）
   .fetchBody(h10)   // 優先度付き（ユーザー操作）→ transfer.fetch → viewer 表示
   .refresh()
 ```
