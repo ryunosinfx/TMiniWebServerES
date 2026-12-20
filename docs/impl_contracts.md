@@ -94,6 +94,8 @@ new FileTransfer({
   .onNeedBody = fn(h10, fromUid) -> Promise<ArrayBuffer|null>  // null=保持せず(nf)。throw=busy
   // 取得側 API:
   .fetch({h10, holders:[uid...]}) -> Promise<ArrayBuffer>      // 1 ファイルずつ直列（IN_TRANSFERS）。ラウンドロビン選択、ウォッチドッグ、G 再送、失敗時 Error
+  .cfg.Q_FLOOD / Q_FLOOD_JITTER      // v2.69 §110: 既知保持者が全員失敗後に to:"*" any:1 で部屋全体へ 1 回照会（保持者だけが応答、非保持は nf を返さない）
+  .onFloodHit = fn(h10, fromUid)     // v2.69 §110: 総当り応答で復旧したときの実送信元（診断用。未設定可）
   .cancel(h10)                            // 消滅破棄（§9.9）
   .onProgress = fn(h10, receivedBytes, totalBytes)
   .onFetchDone = fn(h10, ab) / .onFetchFail = fn(h10, reason)
@@ -250,6 +252,7 @@ new Collection({ rid, uid, store(HashStore), session(RoomSession) })
   .trash(h10) / .restore(h10) / .purge(h10) / .trashList() / .emptyTrash() / .sweepIfNeeded()
   .onDeleteX(xframe)                          // meta r から当該 rid 除去、自房削除通知
   .isTrashed(h10)
+  .decline(h10, uid, ms=90000)       // v2.69 §110: nf と応答した参加者を暫く holdersOf から除外（同じ相手機会で待たない）
   .adopt(metaObj) -> boolean            // v2.13 §40: 既存 meta を自房 manifest に採用（keep 取得後。重複時 false）
 ```
 

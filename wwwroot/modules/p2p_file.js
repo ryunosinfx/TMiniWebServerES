@@ -19,6 +19,8 @@ const DEF_CFG = {
 	STALL_MS: 10000,
 	MAX_RETRY: 2,
 	HASH_ROUNDS: 10,
+	Q_FLOOD: 1, // v2.69 §110: 既知の保持者が全員応答しなかったとき、部屋全体へ「誰か持ってない？」と聞く
+	Q_FLOOD_JITTER: 1400, // 総当り応答の同時到着をばらす上限 ms
 };
 // §8.4: msg ≒ 11.1KB（r = ceil(8192*4/3) = 10923）。生成・送信前に照合、超過フレームは送出禁止
 const MAX_FRAME = 15000;
@@ -49,7 +51,7 @@ export class FileTransfer {
 		this.dead = F;
 	}
 	// ---- フレーム生成（§8.2 に完全一致。H の n/t は metaFields=呼び出し側提供）----
-	static mkQ = (to, h) => JSON.stringify({ ir: 'Q', to, h });
+	static mkQ = (to, h, any) => JSON.stringify({ ir: 'Q', to, h, ...(any ? { any: 1 } : {}) }); // any=1 は総当り（§110）
 	static mkA = (to, h, st) => JSON.stringify({ ir: 'A', to, h, st }); // st: ok|nf|busy
 	static mkG = (to, h, miss) => JSON.stringify({ ir: 'G', to, h, miss });
 	static mkHdr = (uid, h, c, m = {}) => JSON.stringify({ ir: 'H', uid, h, n: m.n ?? E, t: m.t ?? E, l: m.l, s: m.s, c });
@@ -75,6 +77,10 @@ export class FileTransfer {
 			return F;
 		}
 		if (!o || typeof o !== 'object' || typeof o.ir !== 'string') return F; // 3. その他 → 無視
+		if (o.ir === 'Q' && o.any) { // v2.69 §110: 総当り Q（to:'*'）は保持している者だけが応答する（旧版はこの段階で無視＝互換）
+			cb(this._onQ(o, fromUid));
+			return T;
+		}
 		if (o.to !== undefined && o.to !== this.uid) return F; // to 指定が自分以外 → 呼び出し側も無視してよい
 		switch (o.ir) {
 			case 'Q':
@@ -224,12 +230,14 @@ export class FileTransfer {
 	}
 	// ---- 応答側（Q → onNeedBody → A → H + chunks）----
 	async _onQ(o, fromUid) {
-		const h = o.h;
+		const h = o.h,
+			flood = !!o.any; // v2.69 §110: 総当り問い合わせ（保持者のみ、少し遅れて応答する）
 		if (!isStr(h)) return;
+		if (flood) await this._sleep(Math.floor(Math.random() * (this.cfg.Q_FLOOD_JITTER || 1400)));
 		const k = FileTransfer.ok(h, fromUid); // 重複判定は要求者単位（他 uid への配信済みは自身の転送ではない）
 		if (this.out.has(k)) return; // 同一要求者の重複 Q → 進行中送信に任せる
 		if (this.outDone.has(k)) return; // 同一要求者への直近完了の再 Q → G で補完させる
-		if (this.busyOut >= this.cfg.OUT_TRANSFERS) return cb(this._send(FileTransfer.mkA(fromUid, h, 'busy'))); // 超過分は busy 応答（§8.6）
+		if (this.busyOut >= this.cfg.OUT_TRANSFERS) return cb(flood ? F : this._send(FileTransfer.mkA(fromUid, h, 'busy'))); // 超過分は busy 応答（§8.6。総当りは黙って退く）
 		let r = N;
 		try {
 			r = await this.provide(h, fromUid); // 差し出しフック（既定は onNeedBody 委譲）
@@ -240,7 +248,7 @@ export class FileTransfer {
 		let ab = r,
 			meta = {};
 		if (r && !(r instanceof ArrayBuffer)) ab = r.ab, meta = r; // {ab,n?,t?,comp?} でヘッダ metaFields を受け取る
-		if (!(ab instanceof ArrayBuffer)) return cb(this._send(FileTransfer.mkA(fromUid, h, 'nf'))); // null=保持せず
+		if (!(ab instanceof ArrayBuffer)) return cb(flood ? F : this._send(FileTransfer.mkA(fromUid, h, 'nf'))); // null=保持せず（§110: 総当りには nf を撒かない）
 		// h10 再検証（H.d は素の ArrayBuffer を "[object ArrayBuffer]" 化してハッシュする為 B.u8 必須）
 		if (Y.B2U(await H.d(B.u8(ab), this.cfg.HASH_ROUNDS)) !== h) return cb(w(`p2p_file: provide h10 不一致 ${h}`), this._send(FileTransfer.mkA(fromUid, h, 'nf')));
 		// A{st:ok} は送信準備（chunk 生成）成功後、パイプライン先頭で送出（§9.3.3: A ok → H → chunks）
@@ -309,6 +317,14 @@ export class FileTransfer {
 			await this._sleep(Math.max(50, this.cfg.REQ_TIMEOUT >> 2)); // busy/途絶は短クールダウン後次候補
 		}
 		if (hs.length) this.rr.set(q.h10, (st + 1) % hs.length);
+		if (this.cfg.Q_FLOOD && !this.dead && !q.cancelled) { // v2.69 §110: 既知の保持者が全員応答しなかったときは部屋全体へ問い合わせる
+			const r2 = await this._attempt(q, '*').catch(e2 => ({ why: e2.message })); // 参加者が写しを持っているケースを救う
+			if (r2.ab) {
+				this.onFloodHit && this.onFloodHit(q.h10, r2.from || E); // 診断（どの参加者から拾えたか）
+				return cb(q.res(r2.ab), this.onFetchDone && this.onFetchDone(q.h10, r2.ab));
+			}
+			why += ' / 総当り:' + (r2.why || 'no answer');
+		}
 		const e = Error(`p2p fetch ${q.h10} 失敗: ${why}`);
 		cb(w(e.message), q.rej(e), this.onFetchFail && this.onFetchFail(q.h10, why));
 	}
@@ -316,7 +332,7 @@ export class FileTransfer {
 		const h10 = q.h10,
 			p = { holder, aQ: [], hQ: [] }; // A/H deferred（p.aV / p.hV に解決値）
 		this.pend.set(h10, p);
-		this._send(FileTransfer.mkQ(holder, h10));
+		this._send(holder === '*' ? FileTransfer.mkQ('*', h10, 1) : FileTransfer.mkQ(holder, h10)); // §110: '*' は総当り
 		try {
 			const a = await this._race(this._take(p, 'a'), this.cfg.REQ_TIMEOUT); // A 待ち REQ_TIMEOUT
 			if (a === N) return { why: `${holder}: A なし（REQ_TIMEOUT）` };
@@ -333,7 +349,7 @@ export class FileTransfer {
 				budget = this.cfg.REQ_TIMEOUT + this.cfg.STALL_MS + (it0.c || 0) * (this.cfg.CHUNK_GAP_MS + 60);
 			const ab = await this._race(it0.itP, budget);
 			if (!(ab instanceof ArrayBuffer)) throw Error('転送破棄');
-			return { ab };
+			return { ab, from: p.it && p.it.fromUid ? p.it.fromUid : holder }; // 実送信元（総当りでは '*' でも誰か）
 		} finally {
 			if (this.pend.get(h10) === p) this.pend.delete(h10);
 			const it = p.it;
@@ -356,7 +372,7 @@ export class FileTransfer {
 	}
 	_onH(o, fromUid) {
 		const p = this.pend.get(o.h);
-		if (!p || p.holder !== fromUid || p.it) return; // Q 送信先の応答のみ受理・重複 H 無視
+		if (!p || (p.holder !== fromUid && p.holder !== '*') || p.it) return; // Q 送信先の応答のみ受理（§110: 総当り '*' は誰でも可）・重複 H 無視
 		// H 到着と同一ティックで bitmap を登録する（直後の先頭 chunk を取りこぼさないため）
 		if (!(o.c >= 1) || !(o.s >= 0)) return cb(this._wake(p, 'h', N)); // H ヘッダ不正 → 打ち切り
 		const it = { h10: o.h, l: o.l ?? o.s, s: o.s, c: o.c, v: new Array(o.c), got: 0, bytes: 0, retry: 0, fromUid, done: F, verify: T, rounds: this.cfg.HASH_ROUNDS, res: N, rej: N };

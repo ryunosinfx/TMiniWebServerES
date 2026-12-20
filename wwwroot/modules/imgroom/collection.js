@@ -302,13 +302,25 @@ export class Collection {
 		this.online = new Set(uids || []);
 		this.online.add(this.uid);
 	}
+	// v2.69 §110: nf と応答した参加者は一定時間「保持者」と数えない（同じ相手に何度も聞かない）
+	decline(h10, uid, ms = 90000) {
+		if (!this.declined) this.declined = new Map();
+		const m = this.declined.get(h10) || new Map();
+		m.set(uid, Date.now() + ms);
+		this.declined.set(h10, m);
+	}
 	holdersOf(h10) {
 		const uids = [];
 		const mine = this.mset.has(h10) && !this.isTrashed(h10);
 		if (mine) uids.push(this.uid);
 		const offline = [];
+		const dl = this.declined ? this.declined.get(h10) : null; // N は未 import（this.declined 未作成時は null）
 		for (const [puid, hs] of this.peerHolds) {
 			if (!hs.has(h10)) continue;
+			if (dl) {
+				const u = dl.get(puid);
+				if (u && u > Date.now()) continue; // 直近 nf の相手は暫く除外
+			}
 			if (this.online.has(puid)) {
 				if (puid !== this.uid) uids.push(puid);
 			} else if (this.holdersEver.has(puid)) offline.push(puid);

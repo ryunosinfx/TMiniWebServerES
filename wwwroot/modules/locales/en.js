@@ -78,6 +78,8 @@ export default {
 	'msg.busy.cancel': 'Sign-in cancelled (you can log in again to retry)',
 	'msg.fetch.progress': 'Fetching {n}/{m}',
 	'msg.fetch.fail': 'No holder found',
+	'msg.fetch.nf': 'No participant holds that image', // v2.69 §110
+	'msg.fetch.silent': 'The holder is not responding (its device may be asleep)', // v2.69 §110
 		'btn.cal.pick': 'Jump to day',
 	'lbl.cal.pick': 'Days with images',
 	'msg.cal.pick.none': 'No images',

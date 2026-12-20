@@ -669,7 +669,8 @@ export class RoomCalendar {
 				return new Blob([ab], { type: ImgProc.sniff(ab) || 'image/jpeg' }); // transfer.fetch は ArrayBuffer 解決（v2.23 §50: FF 対策で MIME スニッフ） → Blob 化
 			} catch (e) {
 				this.clearProg(h10);
-				if (!this.dead) Toast(I18N.t('msg.fetch.fail'));
+				const wm = String((e && e.message) || ''); // v2.69 §110: 理由を分けて出す（スリープと非保持では取る行動が違う）
+				if (!this.dead) Toast(I18N.t(/: nf/.test(wm) ? 'msg.fetch.nf' : /A なし|総当り/.test(wm) ? 'msg.fetch.silent' : 'msg.fetch.fail'));
 				return null;
 			}
 		};

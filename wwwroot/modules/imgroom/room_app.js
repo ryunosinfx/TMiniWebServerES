@@ -1535,6 +1535,16 @@ export class RoomApp {
 				return null;
 			}
 		};
+		// v2.69 §110: nf と応答した参加者は暫く保持者から外す（同じ相手へ何度も聞かない）。
+		// 既知の保持者が全員外れても総当り Q（部屋全体へ問い合わせ）で救える。失敗理由診断も残す
+		ctx.transfer.onFetchFail = (h10, why) => {
+			const m = /([^\s/]+): nf/.exec(String(why || ''));
+			if (m && ctx.collection) ctx.collection.decline(h10, m[1]);
+			ctx._lastFetchWhy = String(why || '').slice(0, 140);
+		};
+		ctx.transfer.onFloodHit = (h10, from) => {
+			ctx._floodHit = { h: String(h10).slice(0, 8), from: String(from || ''), at: Date.now() }; // 診断: 総当りで誰から拾えたか
+		};
 		ctx.session = new RoomSession({ rid, room: ctx.room, uid, mode, settings: AppSettings, transfer: ctx.transfer });
 		// v2.63 §104: 作成者特権の資格をセッションへ引き渡す（§57 の strict self と同一源）。鍵なし端末は false のまま
 		// ＝作成者名でログインしても通常ユーザー。作成直後の doCreate では鍵を振り出した後に openRoom されるのでここで true になる

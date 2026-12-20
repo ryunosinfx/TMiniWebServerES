@@ -77,7 +77,9 @@ export default {
 	'btn.busy.cancel': '中止',
 	'msg.busy.cancel': 'ログインを中止しました（もう一度ログインすると再試行できます）', // §9.7 WS 切断
 	'msg.fetch.progress': '取得中 {n}/{m}',
-	'msg.fetch.fail': '保持者が見つかりません', // §12 A{st:nf}/Q 応答なし 全滅
+	'msg.fetch.fail': '保持者が見つかりません', // §12 A{st:nf}/Q 応答なし
+	'msg.fetch.nf': 'その画像はどの参加者も保持していません', // v2.69 §110
+	'msg.fetch.silent': '保持者が応答しません（端末がスリープしている可能性があります）', // v2.69 §110 全滅
 		'btn.cal.pick': '日付へ移動',
 	'lbl.cal.pick': '画像のある日',
 	'msg.cal.pick.none': '画像がありません',
