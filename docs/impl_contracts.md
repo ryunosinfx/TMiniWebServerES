@@ -99,6 +99,9 @@ new FileTransfer({
   .onFloodHit = fn(h10, fromUid)     // v2.69 §110: 総当り応答で復旧したときの実送信元（診断用。未設定可）
   .cfg.Q_SOFT_MS                   // v2.71 §112: 既知保持者への Q が無応答なら総当り Q を並走（幽霊保持者で REQ_TIMEOUT を浪費しない）
   .mkK(to, h) / ._onK(o, fromUid)   // v2.71 §112: 受信取り下げ。送出側は _drive を打ち切って _endOut（枠解放・outDone 保持なし）
+  .proms                     // h10 -> 進行中の取得 Promise（v2.72 §113: 重複 fetch は同じ Promise に相乗り、reject しない）
+  // _onQ: outDone 窓（G_HOLD_MS）でも新しい Q には保持 chunk を再利用して再送出する（§113）。
+  //        G 再送窓は「同一転送の欠落補完」用で、要求の再試行を無視する理由にしない。
   .cancel(h10)                            // 消滅破棄（§9.9）
   .onProgress = fn(h10, receivedBytes, totalBytes)
   .onFetchDone = fn(h10, ab) / .onFetchFail = fn(h10, reason)

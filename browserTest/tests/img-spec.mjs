@@ -2250,7 +2250,8 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	ck('dlGone', st1.cards === 1 && !st1.roomJson && !st1.keys);
 	ck('dlSharedKept', st1.bodyKept && st1.metaKept); // 他部屋参照のコンテンツは不削除
 	// 接続断: 画像は OPFS 実在分のみ（転送しない/即時）
-	await D.locator('.ir-crd').first().locator('.ir-btn:not(.ir-rdel)').click();
+	// 削除可なカード（自端末が作成した部屋）を指す。参加のみの部屋は .ir-rdel を持たない（v2.72 §113 で列挙順が変動し得る）
+	await D.locator('.ir-crd:has(.ir-rdel)').first().locator('.ir-btn:not(.ir-rdel)').click();
 	await D.waitForSelector('input[name="ir-uid"]', { timeout: 20000 });
 	await D.fill('input[name="ir-uid"]', 'DLU');
 	await D.fill('input[name="ir-pw"]', 'dl-pw');
@@ -2274,7 +2275,7 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	// 孤児削除: RX を消すと本体も meta も物理削除
 	await D.click('button:has-text("ログアウト")');
 	await D.waitForTimeout(600);
-	await D.locator('.ir-crd').first().locator('.ir-rdel').click();
+	await D.locator('.ir-crd:has(.ir-rdel)').first().locator('.ir-rdel').click();
 	await D.waitForTimeout(1200);
 	const st2 = await D.evaluate(async arg => {
 		const { OPFS } = await import('/OPFS.js'),

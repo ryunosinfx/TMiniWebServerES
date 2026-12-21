@@ -40,6 +40,7 @@ export class FileTransfer {
 		this.queue = []; // 取得キュー {h10,holders,prio,res,rej,cancelled,it}（IN_TRANSFERS=1 直列、§9.3.7）
 		this.pend = new Map(); // h10 -> Q 応答待機 {holder, aQ/hQ/aV/hV}（A/H）
 		this.in = new Map(); // 受信転送 h10 -> {v:chunk bitmap,...}（§8.5.1 既知転送でなければ chunk 破棄）
+		this.proms = new Map(); // h10 -> 進行中の取得 Promise（v2.72 §113: 多重要求は同一 Promise に相乗りさせる）
 		this.out = new Map(); // 送信中 h10 -> {chunks,...}
 		this.outDone = new Map(); // 送信完了（G 再送に備え chunks を暫定保持）
 		this.gHoldMs = gHoldMs > 0 ? gHoldMs : 30000; // 保持時間（サーバーモードは短縮、低メモリ化 v1.3）
@@ -106,11 +107,21 @@ export class FileTransfer {
 	// 取得 API（IN_TRANSFERS=1 で 1 ファイルずつ直列・FIFO。prio 高 = ユーザー操作優先、§8.6/§9.3.7）
 	fetch({ h10, holders = [], prio = 0 }) {
 		if (this.dead || !isStr(h10)) return Promise.reject(Error('p2p fetch: invalid'));
-		if (this.pend.has(h10) || this.queue.some(q => q.h10 === h10)) return Promise.reject(Error(`p2p fetch: ${h10} 取得済み`)); // 重複要求ガード
-		return new Promise((res, rej) => {
+		// v2.72 §113: 同一 h10 の多重要求は失敗にせず、既存要求に相乗りさせる。ビューア・サムネイル
+		// 生成・offload が同じ画像を同時に要求することは普通にある（3 台構成では特に多い）。従来は
+		// 「取得済み」で reject され、UI では「保持者が見つかりません」に化けていた（保持者はそこにいる）。
+		const ex = this.proms.get(h10);
+		if (ex) return ex;
+		let pr;
+		pr = new Promise((res, rej) => {
 			cb(this.queue.push({ h10, holders: holders.slice(), prio, res, rej, cancelled: F }));
 			cb(this._pump());
 		});
+		this.proms.set(h10, pr);
+		Promise.resolve(pr).catch(() => N).then(() => { // 解決／失敗で相乗りを取り下げる（catch で unhandled を避ける）
+			if (this.proms.get(h10) === pr) this.proms.delete(h10);
+		});
+		return pr;
 	}
 	// 消滅破棄（§9.9）。キュー除去 + 受信中転送破棄 + Q 待機中止
 	cancel(h10) {
@@ -241,7 +252,25 @@ export class FileTransfer {
 		if (flood) await this._sleep(Math.floor(Math.random() * (this.cfg.Q_FLOOD_JITTER || 1400)));
 		const k = FileTransfer.ok(h, fromUid); // 重複判定は要求者単位（他 uid への配信済みは自身の転送ではない）
 		if (this.out.has(k)) return; // 同一要求者の重複 Q → 進行中送信に任せる
-		if (this.outDone.has(k)) return; // 同一要求者への直近完了の再 Q → G で補完させる
+		const od = this.outDone.get(k);
+		if (od && od.chunks) { // v2.72 §113: 直近完了でも新しい Q には応える。G 再送窓は「同じ転送の欠落
+			// 補完」のための保持で、要求の再試行を無視する理由にならない。無視した側は A なしで
+			// REQ_TIMEOUT（既定 8 秒）×候補＋総当りを浪費し、実測 26 秒詰まって「保持者が見つかりません」
+			// になっていた（保持者は生きている）。chunk は再エンコードせず再利用する。
+			if (this.busyOut >= this.cfg.OUT_TRANSFERS) return cb(flood ? F : this._send(FileTransfer.mkA(fromUid, h, 'busy')));
+			this.outDone.delete(k);
+			const tp2 = {
+				h10: h,
+				k,
+				chunks: od.chunks,
+				hdr: od.hdr ?? FileTransfer.mkHdr(this.uid, h, od.chunks.length),
+				ack: FileTransfer.mkA(fromUid, h, 'ok'),
+				last: now(),
+			};
+			this.out.set(k, tp2);
+			this.busyOut++;
+			return cb(this._drive(tp2));
+		}
 		if (this.busyOut >= this.cfg.OUT_TRANSFERS) return cb(flood ? F : this._send(FileTransfer.mkA(fromUid, h, 'busy'))); // 超過分は busy 応答（§8.6。総当りは黙って退く）
 		let r = N;
 		try {
@@ -279,7 +308,7 @@ export class FileTransfer {
 		this.busyOut--;
 		if (tp.stop) return; // v2.71 §112: 取り下げ済みは再送用保持をしない（メモリも枠も空ける）
 		// G 再送に備え chunks を暫定保持（§9.3.4）
-		this.outDone.set(tp.k, { chunks: tp.chunks, at: now() });
+		this.outDone.set(tp.k, { chunks: tp.chunks, hdr: tp.hdr, at: now() }); // v2.72 §113: ヘッダも保持して再応答に使う
 		this._w(() => this.outDone.delete(tp.k), this.gHoldMs);
 	}
 	_onK(o, fromUid) {
