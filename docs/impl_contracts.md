@@ -87,7 +87,7 @@ AuthChallenge.newPw(bits = 512) -> Promise<b64url string>    // 仕様 §6.3
 ```
 new FileTransfer({
   send: fn(strFrame)->boolean,          // transport 注入（broadcast 前提。unicast 不可）
-  cfg: {CHUNK_RAW, CHUNK_GAP_MS, IN_TRANSFERS, OUT_TRANSFERS, REQ_TIMEOUT, STALL_MS, MAX_RETRY, HASH_ROUNDS},
+  cfg: {CHUNK_RAW, CHUNK_GAP_MS, IN_TRANSFERS, OUT_TRANSFERS, REQ_TIMEOUT, STALL_MS, MAX_RETRY, HASH_ROUNDS, BUSY_WAIT_MS},
 })
   .feed(frameStr, fromUid)              // 受信フレーム供給（Q/H/A/~chunk/G を判別して処理、他は無視して false）
   .provide(h10, fromUid, size, mime, comp) // 提供要求 Q 受信時にエンジン内部から呼ばれる差し出し: 保持本体を返す
@@ -98,6 +98,10 @@ new FileTransfer({
   .cfg.Q_FLOOD / Q_FLOOD_JITTER      // v2.69 §110: 既知保持者が全員失敗後に to:"*" any:1 で部屋全体へ 1 回照会（保持者だけが応答、非保持は nf を返さない）
   .onFloodHit = fn(h10, fromUid)     // v2.69 §110: 総当り応答で復旧したときの実送信元（診断用。未設定可）
   .cfg.Q_SOFT_MS                   // v2.71 §112: 既知保持者への Q が無応答なら総当り Q を並走（幽霊保持者で REQ_TIMEOUT を浪費しない）
+  .cfg.BUSY_WAIT_MS                // v2.75 §116: A st=busy（送出枠が満杯）への再試行を打ち切るまでの時間
+  _attempt(q, holder) -> {ab,from} | {why, nf?} | {why, busy:true} // busy は「所持は確定だが送れない」
+  _fetchOne(q)  // nf は即次候補。busy は同じ保持者を BUSY_WAIT_MS まで 700ms 刻み（2.5s 頭打ち）で再試行。
+                // 既知保持者が全員 busy なら総当り Q は飛ばす（busy 相手は総当りにも答えない・§110 との併用）
   .mkK(to, h) / ._onK(o, fromUid)   // v2.71 §112: 受信取り下げ。送出側は _drive を打ち切って _endOut（枠解放・outDone 保持なし）
   .proms                     // h10 -> 進行中の取得 Promise（v2.72 §113: 重複 fetch は同じ Promise に相乗り、reject しない）
   // _onQ: outDone 窓（G_HOLD_MS）でも新しい Q には保持 chunk を再利用して再送出する（§113）。
@@ -200,7 +204,7 @@ I18N.onChange = fn                   // 言語切替時の再描画回调
 ### ir_const.js
 ```
 export const CFG = { GRID_COLS:4, GRID_ROWS:8, THUMB_PX:96, SHEET_FMT:'image/jpeg', SHEET_Q:0.72,
-  CHUNK_RAW:8192, CHUNK_GAP_MS:100, IN_TRANSFERS:1, OUT_TRANSFERS:2, REQ_TIMEOUT:8000, STALL_MS:10000,
+  CHUNK_RAW:8192, CHUNK_GAP_MS:100, IN_TRANSFERS:1, OUT_TRANSFERS:2, REQ_TIMEOUT:8000, STALL_MS:10000, BUSY_WAIT_MS:60000,
   MAX_RETRY:2, THUMB_PASS_MS:6, Q_SOFT_MS:2500, PEER_HB_MS:20000, PEER_TTL_MS:150000, SHEET_BCAST_MIN_MS:30000, SHEET_JITTER_MS:10000, TRASH_KEEP_DAYS:30, ZIP_CHUNK_MB:10,
   CAL_WINDOW_PAGES:3, MAX_IMG_BYTES:2*1024*1024, HASH_ROUNDS:10, PW_BITS:512, CAL_VIEW:'month',
   QR_SIZE_PX:256, QR_CORRECT_LEVEL:'H', QR_VERIFY_RETRY:8 }

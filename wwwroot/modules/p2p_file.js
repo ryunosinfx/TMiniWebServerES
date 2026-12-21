@@ -18,6 +18,7 @@ const DEF_CFG = {
 	REQ_TIMEOUT: 8000,
 	STALL_MS: 10000,
 	MAX_RETRY: 2,
+	BUSY_WAIT_MS: 60000, // §116: busy 応答時の再試行打ち切り時間（CFG と同期）
 	HASH_ROUNDS: 10,
 	Q_FLOOD: 1, // v2.69 §110: 既知の保持者が全員応答しなかったとき、部屋全体へ「誰か持ってない？」と聞く
 	Q_FLOOD_JITTER: 1400, // 総当り応答の同時到着をばらす上限 ms
@@ -349,8 +350,12 @@ export class FileTransfer {
 	async _fetchOne(q) {
 		const hs = q.holders,
 			st = this.rr.get(q.h10) || 0;
-		let why = 'no holders';
-		for (let k = 0; k < hs.length && !this.dead && !q.cancelled; k++) {
+		let why = 'no holders',
+			k = 0,
+			busyT0 = 0, // §116: busy（送出槽が満杯）への再試行を打ち切るまでの開始時刻
+			busyTry = 0,
+			allBusy = F; // 既知の保持者が全員 busy で答えた＝総当りは無益（§110 の使い所ちがい）
+		while (k < hs.length && !this.dead && !q.cancelled) {
 			const holder = hs[(st + k) % hs.length]; // h10 ごとのラウンドロビン（§9.3.2/§9.4）
 			const r = await this._attempt(q, holder).catch(e => ({ why: e.message }));
 			if (r.ab) {
@@ -361,11 +366,27 @@ export class FileTransfer {
 				return cb(q.res(r.ab), this.onFetchDone && this.onFetchDone(q.h10, r.ab));
 			}
 			why = r.why;
-			if (r.nf) continue; // nf は即次候補（§9.4）
-			await this._sleep(Math.max(50, this.cfg.REQ_TIMEOUT >> 2)); // busy/途絶は短クールダウン後次候補
+			if (r.nf) { // 持っていない候補は即次へ（§9.4）
+				allBusy = F;
+				k++;
+				continue;
+			}
+			if (r.busy) { // §116: 相手は持っているが送出槽が満杯。同じ相手を時間をおいて再試行する
+				allBusy = T;
+				if (!busyT0) busyT0 = Date.now();
+				if (Date.now() - busyT0 < (this.cfg.BUSY_WAIT_MS || 60000)) {
+					busyTry++;
+					await this._sleep(Math.min(2500, 700 * busyTry)); // 間隔を少しずつ延ばす（詰め込み防止）
+					continue;
+				}
+			} else allBusy = F;
+			k++;
+			await this._sleep(Math.max(50, this.cfg.REQ_TIMEOUT >> 2)); // 途絶などは短クールダウン後次候補へ
 		}
 		if (hs.length) this.rr.set(q.h10, (st + 1) % hs.length);
-		if (this.cfg.Q_FLOOD && !this.dead && !q.cancelled) { // v2.69 §110: 既知の保持者が全員応答しなかったときは部屋全体へ問い合わせる
+		// 総当りは「既知の保持者が誰も答えない」時の救済。busy で応答があった場合は所持が確定して
+		// おり、busy 相手は総当り Q にも答えない（無応答で REQ_TIMEOUT を潰す）ので飛ばす（§116）。
+		if (this.cfg.Q_FLOOD && !allBusy && !this.dead && !q.cancelled) { // v2.69 §110: 既知の保持者が全員応答しなかったときは部屋全体へ問い合わせる
 			const r2 = await this._attempt(q, '*').catch(e2 => ({ why: e2.message })); // 参加者が写しを持っているケースを救う
 			if (r2.ab) {
 				this.onFloodHit && this.onFloodHit(q.h10, r2.from || E); // 診断（どの参加者から拾えたか）
@@ -398,6 +419,7 @@ export class FileTransfer {
 			if (a === N && p.flooded) a = await this._race(this._take(p, 'a'), this.cfg.REQ_TIMEOUT);
 			if (a === N) return { why: `${holder}: A なし（REQ_TIMEOUT）` };
 			if (a.st === 'nf') return { why: `${holder}: nf`, nf: T };
+			if (a.st === 'busy') return { why: `${holder}: busy`, busy: T }; // §116: 送出槽が満杯（所持は確定）
 			if (a.st !== 'ok') return { why: `${holder}: ${a.st}` };
 			const h = await this._race(this._take(p, 'h'), this.cfg.REQ_TIMEOUT); // H 待ち（同時に bitmap 登録済み）
 			if (!h) return { why: `${holder}: H ヘッダなし/不正` };
