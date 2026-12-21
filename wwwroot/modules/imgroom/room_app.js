@@ -100,6 +100,15 @@ export class RoomApp {
 		}
 		this.sweepOnce(); // §9.8 起動時スイープ（lastSweep 判定）
 		Vw.ael(window, 'beforeunload', () => AppSettings.flush()); // §11 書き戻し flush
+		// v2.71 §112: タブクローズ／ページ移動で退出告知（B）を送る。送らないと他クライアントの
+		// 参加者表に幽霊が残り（除去は B 受信のみだった）、幽霊を保持者扱いにした取得が詰まる。
+		// スマホのタブ swipe では beforeunload が走らないため pagehide を使う（接続は切らない。
+		// リロード復帰時も通常の再参加で再 touch される）。
+		Vw.ael(window, 'pagehide', () => {
+			try {
+				for (const ctx of this.rooms.values()) if (ctx && !ctx.dead && ctx.session) ctx.session.leaveNotice();
+			} catch (e) { /* 離脱時の送信失敗は無視（サーバの close 中継が救う） */ }
+		});
 		// 一時退避（追加仕様 v1.3 §15.8）: リロード後は localStorage の退避条目（5 分以内）から自動復帰
 		this.hib = new Hibernate({ safe: () => this.hibernateSafe(), state: () => this.hibernateState() }, this.cfg); // v2.52 §92: app 全体でなく capability 注入
 		const hr = await this.hib.restore();
@@ -1820,11 +1829,27 @@ export class RoomApp {
 			if (ctx._zone) ctx._zone.classList.toggle('ir-srvon', r && (r.srvOn === true || r.srvOn === 'true')); // v2.2 §26: 同期ゾーンの枠線/色をライブ反映
 		});
 		ctx.session.on('participants', list => {
-			ctx.collection.setOnline((list || []).map(x => x.uid));
-			ctx.setItems(); // v2.53 §94: 参加/退出で添付索引を再計算（不参加解除↔遠隔復帰）
+			const uids = (list || []).map(x => x.uid),
+				cur = new Set(uids);
+			// v2.71 §112: 一覧から消えた参加者の保持情報をこの場で捨てる。peerHolds /
+			// holdersEver / シート索引が残っている間、その幽霊は online 保持者として Q の
+			// 標的になり（または総当りの応答待ちになり）、取得が遅延・失敗する。
+			for (const uid of ctx._parts || []) if (!cur.has(uid) && uid !== ctx.session.uid) {
+				ctx.collection.forgetPeer(uid);
+				ctx.sheet.forgetPeer(uid);
+				if (ctx.cal) ctx.cal.dropSlices(uid, undefined);
+			}
+			ctx._parts = cur;
+			if (ctx.paintParts) ctx.paintParts(list); // v2.71 §112: 軽いバッジ列を先に描く（重い再計算で遅らせない）
+			ctx.collection.setOnline(uids);
+			if (ctx._prT) clearTimeout(ctx._prT); // v2.71 §112: M ページ毎の連発で setItems 全再計算が走っていた
+			ctx._prT = setTimeout(() => {
+				ctx._prT = 0;
+				if (ctx.dead) return;
+				ctx.setItems(); // v2.53 §94: 参加/退出で添付索引を再計算（不参加解除↔遠隔復帰）
+				if (ctx.cal) ctx.cal.refresh(); // 保持者不在グレースケール
+			}, 60);
 			if (ctx.offload) ctx.offload.scanSoon(1500); // v2.43 §80: サーバー参加/離脱で再評価
-			if (ctx.paintParts) ctx.paintParts(list);
-			if (ctx.cal) ctx.cal.refresh(); // 保持者不在グレースケール
 			const lw = ctx.session.lastWarn;
 			if (lw && !ctx.warned) { // §6.6/§8.3 警告表示
 				ctx.warned = true;

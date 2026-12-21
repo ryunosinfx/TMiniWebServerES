@@ -333,6 +333,15 @@ export class FileTransfer {
 			p = { holder, aQ: [], hQ: [] }; // A/H deferred（p.aV / p.hV に解決値）
 		this.pend.set(h10, p);
 		this._send(holder === '*' ? FileTransfer.mkQ('*', h10, 1) : FileTransfer.mkQ(holder, h10)); // §110: '*' は総当り
+		// v2.71 §112: 退出済み／スリープの幽霊保持者に A 待ちで REQ_TIMEOUT(既定 8 秒) を丸ごと
+		// 使わない。Q_SOFT_MS で総当り Q を並走させ、実際に持っている端末がすぐ返事できる道を開く。
+		// 総当りは保持者だけが答える（非保持者は無言）ので、追加のやり取りは軽い。
+		let soft = 0;
+		if (holder !== '*' && this.cfg.Q_FLOOD && this.cfg.Q_SOFT_MS > 0) soft = setTimeout(() => {
+			if (this.dead || q.cancelled || p.aV !== undefined || p.it) return;
+			p.flooded = T;
+			this._send(FileTransfer.mkQ('*', h10, 1));
+		}, this.cfg.Q_SOFT_MS);
 		try {
 			const a = await this._race(this._take(p, 'a'), this.cfg.REQ_TIMEOUT); // A 待ち REQ_TIMEOUT
 			if (a === N) return { why: `${holder}: A なし（REQ_TIMEOUT）` };
@@ -351,6 +360,7 @@ export class FileTransfer {
 			if (!(ab instanceof ArrayBuffer)) throw Error('転送破棄');
 			return { ab, from: p.it && p.it.fromUid ? p.it.fromUid : holder }; // 実送信元（総当りでは '*' でも誰か）
 		} finally {
+			if (soft) clearTimeout(soft); // v2.71 §112
 			if (this.pend.get(h10) === p) this.pend.delete(h10);
 			const it = p.it;
 			if (it && !it.done) cb(this._failIn(it, 'abandoned')); // 途中受信は破棄（§8.6 ウォッチドッグ）
@@ -372,7 +382,7 @@ export class FileTransfer {
 	}
 	_onH(o, fromUid) {
 		const p = this.pend.get(o.h);
-		if (!p || (p.holder !== fromUid && p.holder !== '*') || p.it) return; // Q 送信先の応答のみ受理（§110: 総当り '*' は誰でも可）・重複 H 無視
+		if (!p || p.it || (p.holder !== fromUid && p.holder !== '*' && !p.flooded)) return; // Q 送信先の応答のみ受理（§110: 総当り '*' は誰でも可、§112: 並走総当り中也び）・重複 H 無視
 		// H 到着と同一ティックで bitmap を登録する（直後の先頭 chunk を取りこぼさないため）
 		if (!(o.c >= 1) || !(o.s >= 0)) return cb(this._wake(p, 'h', N)); // H ヘッダ不正 → 打ち切り
 		const it = { h10: o.h, l: o.l ?? o.s, s: o.s, c: o.c, v: new Array(o.c), got: 0, bytes: 0, retry: 0, fromUid, done: F, verify: T, rounds: this.cfg.HASH_ROUNDS, res: N, rej: N };

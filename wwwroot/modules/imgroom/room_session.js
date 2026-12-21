@@ -181,7 +181,7 @@ export class RoomSession {
 			this._mirrorAnnounced = T;
 			this._emit('mirror', N); // このタブがミラーであることの初回通知（契約イベント）
 		}
-		this._st.participants = (sn.participants || []).map(x => ({ uid: x.uid, t: x.t, md: x.md }));
+		this._st.participants = (sn.participants || []).map(x => ({ uid: x.uid, t: x.t, md: x.md, ls: x.ls || Date.now() }));
 		if (prevOn !== this._st.online) this._emit(this._st.online ? 'open' : 'close', N);
 		if (!prevAuth && this._st.authed) this._emit('authOk', N);
 		this._emit('participants', this._st.participants);
@@ -725,6 +725,7 @@ export class RoomSession {
 		const cfg = (this.settings && this.settings.cfg) || {};
 		this.sendFrame(Protocol.mk('J', { uid: this.uid, gen: this.jGen, grid: [cfg.GRID_COLS || 4, cfg.GRID_ROWS || 8], md: this.mode }));
 		this._touchParticipant(this.uid, Date.now(), this.mode);
+		this._armPeerTimers(); // v2.71 §112: 生存通知と TTL 掃除を開始
 		this._armMonth();
 		if (this._reCreate) {
 			// v2.55 §96: 空部屋の再作成で引き継いだ cr/cg（と room.json の seed）をアプリ側へ伝える。
@@ -797,6 +798,7 @@ export class RoomSession {
 			this._bcPost({ t: 'leave' }); // オーナーに委譲。ローカルも下で未接続化
 		}
 		this._loggedOut = T;
+		this._clearPeerTimers(); // v2.71 §112
 		this._cPend = N;
 		this._pwLogin = F; // v2.61 §102: ログアウトで未採用の設定と平文証明状態は捨てる（以後の seed だけ再参加で採用しない）
 		this._loginCancel();
@@ -836,6 +838,7 @@ export class RoomSession {
 		this._dead = T;
 		this._loginCancel();
 		this._clearTimers();
+		this._clearPeerTimers(); // v2.71 §112
 		if (this._histT) {
 			clearTimeout(this._histT);
 			this._histT = N;
@@ -939,6 +942,7 @@ export class RoomSession {
 	}
 	// ---- 受信フレーム処理（オーナーのみ。認証前に受理可は W/O/C、§6.1/§8.2）----
 	_onFrame(p, from) {
+		this._observePeer(from); // v2.71 §112: 転送フレームも生存証拠にする（既知成员のみ）
 		switch (p.ir) {
 			case 'W':
 				this._voteW(p, from).catch(e => ef(e, 'room_session.vote'));
@@ -950,6 +954,10 @@ export class RoomSession {
 				this._onC(p);
 				break;
 			case 'J':
+				if (p.hb && !p.to) { // v2.71 §112: 周期の生存通知。一覧更新だけ（折返し・鍵通知はしない）
+					if (this._st.authed) this._touchParticipant(p.uid, N, p.md);
+					break;
+				}
 				if (p.to) { // 新参加者への折返し（追加仕様: 参加時刻 UnixTime + 名乗り me{uid,t,md}）。自宛のみ処理・onFrame 非伝播
 					if (this._st.authed && p.to === this.uid) {
 						const i = this._st.participants.findIndex(x => x.uid === this.uid);
@@ -1219,11 +1227,66 @@ export class RoomSession {
 	// ---- 参加者表（J/B で更新・30h TTL なし=サーバ E/L 側で追跡、§9.12/§11.1 不在の表）----
 	_touchParticipant(uid, at = N, md = N) {
 		if (!uid) return;
-		const i = this._st.participants.findIndex(x => x.uid === uid);
-		if (i < 0) this._st.participants.push({ uid, t: at || Date.now(), md: md || N });
-		else if (md && this._st.participants[i].md !== md) this._st.participants[i].md = md; // 参加時刻 t は初観測で固定（昇順表示の基準）
+		const now = Date.now(),
+			i = this._st.participants.findIndex(x => x.uid === uid);
+		let ch = false;
+		if (i < 0) this._st.participants.push({ uid, t: at || now, md: md || N, ls: now }), ch = T;
+		else {
+			const e = this._st.participants[i];
+			if (md && e.md !== md) e.md = md, ch = T; // 参加時刻 t は変えない
+			e.ls = now; // v2.71 §112: 最終観測時刻（TTL 用）。再 touch だけでは発火しない
+		}
+		if (!ch) return; // v2.71 §112: M ページ毎の 'participants' 連発で重い再計算が走っていた
 		this._emit('participants', this._st.participants);
 		this._snap();
+	}
+	// v2.71 §112: 退出告知 B 以外に一覧からの除去経路が無かった（タブクローズ／スリープ／
+	// send 失敗で幽霊が永久に残り、幽霊を保持者扱いにした取得が詰まる）。そこで
+	// (a) 既知成员のフレーム到着で最終観測を更新、(b) 自端末は周期に J(hb) で生存を告げる、
+	// (c) 観測の途切れた成员は TTL で除く、(d) ページ離脱時に B を送る。
+	_observePeer(uid) {
+		if (!uid || !this._st.authed) return;
+		const i = this._st.participants.findIndex(x => x.uid === uid);
+		if (i < 0) return; // 未参加の相手を一覧に入れない（W/O 系は touch 側で扱う）
+		this._st.participants[i].ls = Date.now();
+	}
+	_armPeerTimers() {
+		this._clearPeerTimers();
+		const cfg = (this.settings && this.settings.cfg) || {},
+			hb = Number(cfg.PEER_HB_MS ?? 20000);
+		if (hb > 0) this._hbT = setInterval(() => this._peerHb(), hb + Math.floor(Math.random() * 4000)); // 同時送出をずらす
+		this._ttlT = setInterval(() => this._peerSweep(), 10000);
+	}
+	_clearPeerTimers() {
+		for (const k of ['_hbT', '_ttlT']) if (this[k]) clearInterval(this[k]);
+		this._hbT = this._ttlT = 0;
+	}
+	_peerHb() {
+		if (this._dead || this.dead || !this._st.authed || !this._owner) return;
+		const cfg = (this.settings && this.settings.cfg) || {};
+		this._wsSend(Protocol.mk('J', {
+			uid: this.uid,
+			gen: this.jGen,
+			hb: 1,
+			grid: [cfg.GRID_COLS || 4, cfg.GRID_ROWS || 8],
+			md: this.mode,
+		}));
+		this._touchParticipant(this.uid, Date.now(), this.mode); // 自端末の観測も維持する
+	}
+	_peerSweep() {
+		if (this._dead || this.dead || !this._st.authed) return;
+		const cfg = (this.settings && this.settings.cfg) || {},
+			ttl = Number(cfg.PEER_TTL_MS ?? 70000);
+		if (ttl <= 0) return;
+		const now = Date.now();
+		for (const x of [...this._st.participants]) {
+			if (x.uid === this.uid) continue; // 自端末はサーバの中継（close→B）で消えるので此处では切らない
+			if (now - (x.ls || x.t || now) > ttl) this._dropParticipant(x.uid);
+		}
+	}
+	// タブクローズ・ページ移動時の退出通知（送信だけ。接続自体は切らない）
+	leaveNotice() {
+		if (this._owner && this._st.authed && this.ws) this._wsSend(Protocol.mk('B', { uid: this.uid }));
 	}
 	_dropParticipant(uid) {
 		const before = this._st.participants.length;

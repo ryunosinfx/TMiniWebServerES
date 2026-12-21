@@ -20,6 +20,7 @@
 - `Vw.js`: `Vw.add/ce/gi/rm/rc/sS/sT/click/change/copy/fr` 等。`C` クラスはスタイル定数。
 - `const.js`: `cmds={CHAT:'C',ENTER:'E',LEAVE:'L',HB:'HB'}`（`HB` は v2.67 §108 の heartbeat。
   サーバー側 `SampleServer.js` は `HB` を**送ってきた接続へだけ** `{cmd:'HB', roomId, at}` で返す。中継しない。
+  v2.71 §112: leaveRoom は socket 一致／期限切れで削除した条目を部屋へアプリ層 B（{"ir":"B","uid"}）として中継する。enterRoom の onClose no-op 上書きは撤廃済み（close→leaveRoom が常に走る）。
 
 ---
 
@@ -96,6 +97,7 @@ new FileTransfer({
   .fetch({h10, holders:[uid...]}) -> Promise<ArrayBuffer>      // 1 ファイルずつ直列（IN_TRANSFERS）。ラウンドロビン選択、ウォッチドッグ、G 再送、失敗時 Error
   .cfg.Q_FLOOD / Q_FLOOD_JITTER      // v2.69 §110: 既知保持者が全員失敗後に to:"*" any:1 で部屋全体へ 1 回照会（保持者だけが応答、非保持は nf を返さない）
   .onFloodHit = fn(h10, fromUid)     // v2.69 §110: 総当り応答で復旧したときの実送信元（診断用。未設定可）
+  .cfg.Q_SOFT_MS                   // v2.71 §112: 既知保持者への Q が無応答なら総当り Q を並走（幽霊保持者で REQ_TIMEOUT を浪費しない）
   .cancel(h10)                            // 消滅破棄（§9.9）
   .onProgress = fn(h10, receivedBytes, totalBytes)
   .onFetchDone = fn(h10, ab) / .onFetchFail = fn(h10, reason)
@@ -195,7 +197,7 @@ I18N.onChange = fn                   // 言語切替時の再描画回调
 ```
 export const CFG = { GRID_COLS:4, GRID_ROWS:8, THUMB_PX:96, SHEET_FMT:'image/jpeg', SHEET_Q:0.72,
   CHUNK_RAW:8192, CHUNK_GAP_MS:100, IN_TRANSFERS:1, OUT_TRANSFERS:2, REQ_TIMEOUT:8000, STALL_MS:10000,
-  MAX_RETRY:2, THUMB_PASS_MS:6, SHEET_BCAST_MIN_MS:30000, SHEET_JITTER_MS:10000, TRASH_KEEP_DAYS:30, ZIP_CHUNK_MB:10,
+  MAX_RETRY:2, THUMB_PASS_MS:6, Q_SOFT_MS:2500, PEER_HB_MS:20000, PEER_TTL_MS:70000, SHEET_BCAST_MIN_MS:30000, SHEET_JITTER_MS:10000, TRASH_KEEP_DAYS:30, ZIP_CHUNK_MB:10,
   CAL_WINDOW_PAGES:3, MAX_IMG_BYTES:2*1024*1024, HASH_ROUNDS:10, PW_BITS:512, CAL_VIEW:'month',
   QR_SIZE_PX:256, QR_CORRECT_LEVEL:'H', QR_VERIFY_RETRY:8 }
 export const IR = { W:'W', O:'O', C:'C', J:'J', B:'B', M:'M', S:'S', T:'T', Q:'Q', H:'H', A:'A', G:'G', X:'X' }
@@ -225,6 +227,8 @@ new RoomSession({ rid, room:{nm,pw?,pwSalt?,srvOn,cr,cg,xorig,oa}, uid, mode:'no
   .login({password?, seed?, salt, mode}) -> Promise<boolean>   // W 送信→全採決 OK で true。seed 既定は pwSalt が有効期間内なら room.json 保管値。v2.55 §96/v2.56 §97: 採決窓(既定 3 周期)が 0 票で終わり room.json の seed が提示 pw からの再計算と一致すれば部屋を再作成（cr=自 uid/cg=現在、roomUpdate→C 再周知）して true
   .rejoin() -> Promise<boolean>                                 // §9.12 自動再参加（pwSalt 期間内のみ）
   .leave()                                                      // LEAVE + state.roomLogin null 化 + transfer 停止
+  .leaveNotice()                    // v2.71 §112: ページ離脱時に退出告知 B だけ送る（接続は切らない）
+  // v2.71 §112: participants 条目は ls（最終観測）を持つ。J{hb:1} を PEER_HB_MS 周期で送出、PEER_TTL_MS 無観測で sweep 除去（既知成员の全フレームが観測）
   .state -> {online:bool, authed:bool, participants:[{uid,t}], mode, mirror:bool}
   .on(evt, fn)/.off(evt, fn)   // evt: 'open','close','authOk','authFail(reason)','participants','conflict','srvOff','monthExpire','mirror','takeover'
   .sendFrame(objOrStr)          // 所有者のみ実送信。ミラーは BC 委譲
@@ -241,6 +245,7 @@ new SheetRoom({ rid, uid, store(HashStore), img(ImgProc), cfg, sendFrame })
   .diffMine(genPeers) -> pages[]              // M ページ（送信済み差分）
   .onM(mframe, fromUid) -> Promise<void>      // 受信→差分計算→p2p_file でシート本体交換→スライス保存→'sheets' イベント回调
   .on('sheets', fn(uid, idx, sliceBlobs[]))
+  .forgetPeer(uid)                 // v2.71 §112: 退出参加者のシート索引・cells・実行中切出し（_slp）を捨てる
   .slicesOf(uid, idx, {stop}) -> Promise<Blob[]>  // v2.70 §111: 同一シートの 32 セル分解は実行中 Promise を共有（可視コマ N 個で N 回走った）。stop() が true の行で中断し []
   .thumbOf(h10) / .setThumb(h10, blob)             // v2.70 §111: 128px thumb を部屋単位で使い回す（表示の遅延生成とシート再構築が同じ源）
 ```
@@ -255,6 +260,7 @@ new Collection({ rid, uid, store(HashStore), session(RoomSession) })
   .trash(h10) / .restore(h10) / .purge(h10) / .trashList() / .emptyTrash() / .sweepIfNeeded()
   .onDeleteX(xframe)                          // meta r から当該 rid 除去、自房削除通知
   .isTrashed(h10)
+  .forgetPeer(uid)                 // v2.71 §112: 退出参加者の peerHolds / holdersEver / online / declined を捨てる
   .decline(h10, uid, ms=90000)       // v2.69 §110: nf と応答した参加者を暫く holdersOf から除外（同じ相手機会で待たない）
   .adopt(metaObj) -> boolean            // v2.13 §40: 既存 meta を自房 manifest に採用（keep 取得後。重複時 false）
 ```
@@ -268,6 +274,7 @@ new RoomCalendar({ parent, cfg, cal(CalView), slices(SliceCache), collection, tr
   // buildThumb/genFromBody は stop() として突き合わせ、releaseThumb で -1（窓外＝見なくなったコマの途中作業を捨てる）
   .fetchBody(h10)   // 優先度付き（ユーザー操作）→ transfer.fetch → viewer 表示
   .refresh()
+  .dropSlices(uid, idx?)           // v2.71 §112: idx 省略でその参加者の全スライスを取り下げる
 ```
 
 ### sync_mode.js — `export class SyncMode`

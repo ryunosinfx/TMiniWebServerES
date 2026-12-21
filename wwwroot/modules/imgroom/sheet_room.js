@@ -560,6 +560,18 @@ export class SheetRoom {
 		if (typeof opts.stop === 'function') run.stops.add(opts.stop);
 		return run.p;
 	}
+	// v2.71 §112: 退出した参加者のシート索引・切出しを捨てる（幽霊保持者のサムネイルで
+	// 迷子にならないため。roster 更新時に呼ばれる）
+	forgetPeer(uid) {
+		if (!uid || !this.index) return;
+		const pre = uid + '.';
+		for (const k of [...this.index.keys()]) if (String(k).startsWith(pre)) {
+			this.index.delete(k);
+			this.cells.delete(k);
+			if (this._slp) this._slp.delete(k);
+		}
+		if (this.pending) for (const [k, v] of [...this.pending]) if (String(k).startsWith(pre)) this.pending.delete(k);
+	}
 	thumbOf(h10) {
 		return this._thumbOf(h10); // v2.70 §111: 表示側の遅延生成も同じ 128px thumb を使い回す（setThumb は既存のをそのまま使う）
 	}

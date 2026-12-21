@@ -40,11 +40,22 @@ const Chat = {
 	csl: [],
 	leaveRoom: async (roomId, userId, socket) => {
 		const uL = Chat.getRoomUserList(roomId),
-			now = Date.now();
+			now = Date.now(),
+			gone = [];
 		// socket 実体一致で削除: 旧接続の close イベント遅延到達が、同一 userId で再 ENTER 済み
 		// の新セッション条目を退室させる取り違えを防止（cmd L / onClose とも自接続の条目のみ削除）。
 		// ついでに期限切れ条目も sweep する。
-		for (let i = uL.length - 1; i >= 0; i--) if (uL[i].socket === socket || uL[i].expire <= now) uL.splice(i, 1);
+		for (let i = uL.length - 1; i >= 0; i--) if (uL[i].socket === socket || uL[i].expire <= now) gone.push(uL[i]) && uL.splice(i, 1);
+		// v2.71 §112: クローズ（タブクローズ含む）・ゾンビ切断で消えた端末の退出を、アプリ層の
+		// 退出告知 B として部屋全体へ中継する。ImageRoom は参加者表の除去を B 受信でのみ行うため、
+		// これが無いと他クライアントに幽霊が残り、幽霊を保持者扱いにした取得が詰まる。
+		for (const g of gone) {
+			if (g.socket !== socket) try {
+				await g.socket.close();
+			} catch (e) { /* 既に閉じた接続 */ }
+			const others = uL.filter(x => x.userId !== g.userId);
+			if (others.length) await Chat.sendForRoom(others, JSON.stringify({ ir: 'B', uid: g.userId }), g.userId);
+		}
 		D(`leaveRoom roomId:${roomId} /userId:${userId}`);
 		// closingSocketsList は未定義のまま push され、切断時にプロセス全体を crash させていたため即時 close に変更。
 		// （TMiniWebSocket.close() は内部で例外を握り、既に closed なら no-op のため安全）
@@ -55,7 +66,9 @@ const Chat = {
 			now = await Chat.filterUserList(uL);
 		uL.push({ userId, expire: now + Chat.duration, socket });
 		Chat.sendForRoom(uL, userId + 'さんが入室しました。', userId);
-		socket.onClose = () => {};
+		// v2.71 §112: 従来はここで onClose を no-op に上書きし、close→leaveRoom の連鎖を
+		// 殺していた（次のフレーム受信まで幽霊が残り、B 中継も走らない）。onClose は
+		// ルート登録時（Chat.onClose）をそのまま使う。
 	},
 	chat: (roomId, userId, msg) => {
 		const uL = Chat.getRoomUserList(roomId);

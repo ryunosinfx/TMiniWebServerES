@@ -309,6 +309,20 @@ export class Collection {
 		m.set(uid, Date.now() + ms);
 		this.declined.set(h10, m);
 	}
+	// v2.71 §112: 退出した参加者の痕跡を消す。残ると holdersOf が幽霊を online 保持者として
+	// 返し（roster 側が更新されるまでは）、その幽霊へ Q を投げて取得が詰まる。
+	forgetPeer(uid) {
+		if (!uid) return;
+		this.peerHolds.delete(uid);
+		this.holdersEver.delete(uid);
+		this.online.delete(uid);
+		if (this.declined) {
+			for (const [h, m] of [...this.declined]) {
+				m.delete(uid);
+				if (!m.size) this.declined.delete(h);
+			}
+		}
+	}
 	holdersOf(h10) {
 		const uids = [];
 		const mine = this.mset.has(h10) && !this.isTrashed(h10);

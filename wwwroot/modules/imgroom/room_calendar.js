@@ -219,7 +219,7 @@ export class RoomCalendar {
 		// soft 反映では el を保持するため、従来（窓外化時の releaseThumb）に暗黙的だった
 		// data:URL の取り下げをこの手で行わないと古いサムネイル残りになる
 		this._gen++; // v2.70 §111: シートの中身が変わったので、古い切出しの続きは走らせない
-		const pre = `irc:${uid}.${idx}.`;
+		const pre = `irc:${uid}.${idx === undefined ? '' : idx + '.'}`; // v2.71 §112: idx 省略でその参加者の全スライス
 		for (const el of this.mounts.values()) {
 			const t = el._irc ? el : el.querySelector ? el.querySelector('.ir-thumb') : null;
 			if (t && t._irc && t._irc.key && String(t._irc.key).startsWith(pre)) this.releaseThumb(t);
@@ -733,7 +733,7 @@ export class RoomCalendar {
 			} catch (e) {
 				this.clearProg(h10);
 				const wm = String((e && e.message) || ''); // v2.69 §110: 理由を分けて出す（スリープと非保持では取る行動が違う）
-				if (!this.dead) Toast(I18N.t(/: nf/.test(wm) ? 'msg.fetch.nf' : /A なし|総当り/.test(wm) ? 'msg.fetch.silent' : 'msg.fetch.fail'));
+				if (!this.dead) Toast(I18N.t(/: nf/.test(wm) || /(^| )no holders\b/.test(wm) ? 'msg.fetch.nf' : /A なし|総当り/.test(wm) ? 'msg.fetch.silent' : 'msg.fetch.fail')); // v2.71 §112: 幽霊除去後は「保持者なし」で落ちるため no holders も非保持扱い
 				return null;
 			}
 		};
