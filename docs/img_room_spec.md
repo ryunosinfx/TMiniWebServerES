@@ -1,8 +1,9 @@
 # ImageRoom（画像交換ルーム）仕様書
 
-- ステータス: ドラフト v2.73
+- ステータス: ドラフト v2.74
 - 日付: 2026-12-22
 - 改訂履歴:
+  - v2.74: 常駐ノードに JSON 設定ファイル・部屋新規作成・QR/招待メモの手元出力を追加（§115）。
   - v2.73: サーバーモード相当の Node.js 常駐ノードを追加（§114）。
     ブラウザ側モジュールを再利用し、自動 DL・保持索引の周知・本体配送・参加採決まで
     同一 wire で再現する。seed は実装どおり部屋名 b64url ベース（§4 の表記を訂正）。
@@ -290,7 +291,7 @@ wwwroot/
 - **参加者一覧**: 現在参加者（オンライン）の一覧表示（uid・保持画像数・接続状態）
 - **過去参加者一覧**: 過去にこの部屋へ参加した履歴のある uid を参照表示（OPFS `rooms/<rid>/history.json` に記録: uid・最終観測時刻・参加回数。離脱者グレースケール判定（§5.5）や保持者不在の把握にも利用）
 - **OPFS データ量表示**: 画面内に OPFS 使用量を表示 — 全体合計（§9.11 の値）に加え、**この部屋の共有分**（当部屋の manifest が参照する bodies+meta+sheet の合計）の内訳を表示
-- 同等の動きを、画面なしの常駐プロセスとして Node.js 版で提供する（§114・`nodeClient/README.md`）。
+- 同等の動きを、画面なしの常駐プロセスとして Node.js 版で提供する（§114・`nodeClient/README.md`）。接続先や部屋を JSON で与え、部屋の新規作成と QR の手元出力もできる（§115）。
 - 共有 UI は通常モードと同じく利用可能（サーバーモードは「常時稼働する同期参加者」であり機能制限は持たない）
 
 ## 6. 認証（部屋パスワード）
@@ -3448,3 +3449,48 @@ APP_VER 2.42。
   - 採決者が 0 名のときの単独認証（既定 ON）は「誰も常在しない部屋」を保つための緩和。同じ部屋に第三者が
     入るには同じパスワードが必要で、そのとき得られるのは当該ノードのディスク上のデータだけである
     （読み出しにも同じ認証が要る）。`--allow-empty off` で必須採決に切り替えられる。
+
+---
+
+## §115（v2.74）: 常駐ノードの設定ファイル・部屋新規作成・QR の手元出力
+
+- 要求: 「jsonファイルで接続先、部屋名、ユーザー名、パスワードを設定し、部屋の新規作成とその時
+  対応するurlとpwのQRコードを手元に作成するようにしてください。」（§114 の Node.js 常駐ノードに対する追補）
+- 設定ファイル（`--config <path>`。雛形: `nodeClient/ir_node_config.example.json`）:
+  - 解決順は **CLI > ファイル > 環境変数**（`IR_PW`/`IR_QR`/`IR_BASE` は最終手段）。
+  - キー: `base origin room nm rid uid pw pwEnv qrStr qrEnv mode data autodl srvOn allowEmpty rounds
+    lanCheck create force qrOut qrAscii once oa mx xorig`。値は true/false または on/off。
+  - `data`・`qrOut` の相対パスは**設定ファイルの置き場基準**で解決する（起動時の cwd に左右されない）。
+- 部屋の新規作成（`"create": true` / `--create`）:
+  - 部屋名が未指定なら `ROOM-XXXXXX` を生成、パスワードが未指定なら `AuthChallenge.newPw(CFG.PW_BITS)` で生成。
+  - 部屋記録はブラウザ版 `room_app.doCreate` と同じ形
+    `{rid, nm: 部屋名b64url, pw: seed, pwSalt, srvOn, cr, cg, xorig, oa, mx}`（§6.1）。
+    **作成時は `srvOn`（サーバーモード許可）の既定が ON**（ブラウザ版の作成は既定 OFF・§6.8）。
+  - 作成内容は `<data>/created.json`（0600）に控える。次回以降の起動で部屋名未指定ならこれを再利用し、
+    同じ rid・同じパスワードで参加する（ログ「このノードが作成済みの部屋を再利用」）。作り直しは `--force`。
+- QR と招待メモの手元出力（作成時、または `qrOut` 指定時）:
+  - `<data>/rooms/<rid>/qr.svg` — §6.4 のペイロード `TMIWR1:<部屋名b64url>:<パスワード>` を
+    ブラウザ版と同じ qrcode ライブラリで生成する。Node では DOM 描画を使わず、`makeCode` が内部で作る
+    QRCodeModel を取り出して自前で SVG 化している（`nodeClient/ir_node_qr.mjs`）。
+  - 生成後に jsQR で復号し、原文一致まで検証する（§6.4 の検証ループを canvas 無しで再現。ログ `復号検証 OK`）。
+  - `<data>/rooms/<rid>/invite.txt` — 参加 URL `<base>/img_room.html#<部屋名b64url>`（§5.1 のハッシュ）、
+    QR ペイロード、パスワード、rid、作成時刻、サーバーモード許可の状態。
+  - 標準出力に ASCII QR（`--no-qr-ascii` / `"qrAscii": false` で抑止）。`invite.txt` と `created.json` は 0600。
+- 部屋設定 `C` の配信: 認証完了時と、新参加者の名乗り時に
+  `C{rid,uid,cr,cg,pw: seed,pwSalt,srvOn,xorig,oa,mx}` を送る（§6.8）。§103 の seed 知識証明
+  （`crat` と `ho hor anonce cratSalt`、`anonce = cr:<rid>:<cr>:<cg>`）を添えるため、ブラウザ側は
+  そのまま cr 宣言として受理できる。手元に部屋記録を持たないノード（QR で参加しただけ）は `C` を送らない。
+- 検査（新規 `browserTest/tests/img-conf115.mjs`／chromium。ノードは Node 子プロセスで起動し、
+  ブラウザはノードが出した URL・パスワードで参加する。16 検査すべて OK）:
+  `cf115QrWrittenWithVerify`（QR 生成と復号検証 OK）、`cf115NodeAuthed`、`cf115CreatedMaterial`
+  （created.json の部屋名・パスワード、qr.svg、invite.txt のペイロード一致）、`cf115InviteUrlForm`、
+  `cf115BadConfigFails`（存在しない `--config` はエラーメッセージ付きで非 0 終了）、
+  `cf115UrlPrefillsRoom`（招待 URL のハッシュからログイン画面に部屋名が入る）、
+  `cf115BrowserJoined`＋`cf115NodeVoted`（ノードの採決でブラウザ参加が認証される）、
+  `cf115BrowserHasNodeC`（ノードの `C` がブラウザに反映され `srvOn=true`・`cr=SRV1` になる）、
+  `cf115NodeInRoster`、`cf115NodeAutoDl`、`cf115NodeAnnounced`、`cf115ReusesCreatedRoom`（再起動で同じ部屋を
+  再利用）、`cf115KeptHolds`、`cf115FetchFromNodeAfterRestart`、`cf115NoPageErrors`
+- 既知: `created.json` と `invite.txt` にはパスワードが平文で入る（0600 にするが、バックアップ・
+  ログ連携側の管理は導入者の責任）。ノードは作成者鍵（§47 の鍵組・クレーム）を持たないため、
+  鍵で保護された部屋はブラウザ版で作成する。QR の読み取りはブラウザ側のカメラ UI が担い、
+  ノードは画像の生成と検証のみ行う。

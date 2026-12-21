@@ -1,0 +1,15 @@
+{
+  "_help": "nodeClient/ir_node_client.mjs --config ir_node_config.json で使う設定。CLI が常に優先します。pw を書きたくない場合は pwEnv（環境変数名）を使ってください。",
+  "base": "http://192.168.2.14:8080",
+  "room": "my-room",
+  "uid": "SRV1",
+  "pwEnv": "IR_PW",
+  "mode": "server",
+  "data": "./srvdata",
+  "autodl": true,
+  "srvOn": true,
+  "allowEmpty": true,
+  "create": true,
+  "_create_help": "create:true のとき room が無ければ部屋名を作り、pw/pwEnv が無ければパスワードを生成する。作ると <data>/rooms/<rid>/qr.svg と invite.txt、<data>/created.json が書かれ、次回以降は同じ部屋を再利用する。",
+  "_keys": "base origin room nm rid uid pw pwEnv qrStr qrEnv mode data autodl srvOn allowEmpty rounds lanCheck create force qrOut qrAscii once oa mx xorig"
+}

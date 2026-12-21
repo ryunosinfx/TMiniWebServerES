@@ -532,6 +532,15 @@ class NodeStore {
 - 保存レイアウトは `STORAGE` と同じ相対語彙: `rooms/<rid>/manifest.<uid>.json`, `bodies/<h10>`,
   `meta/<h10>.json`。ブラウザの OPFS と**ディスク共有はしない**（相互運用は wire 上のみ）。
 
+### ir_node_qr.mjs（§115: canvas 抜きで QR を作り、復号まで検証する）
+```
+qrMatrix(text, level='H') -> QRCodeModel   // qrcode.es.min.js の makeCode 内部モデルを drawer 差し替えで取得
+toSvg(md, cell=8, quiet=4) -> string       // 自前 SVG（path で黒モジュール）
+toAscii(md, quiet=2) -> string             // 端末表示用（モジュール 1 行=1 行、横 2 文字）
+toRgba(md, scale=4, quiet=4) -> {data, width, height}
+verifyQr(text, level='H', scale=4) -> Promise<{ok, decoded, modules}>   // jsQR で復号して原文照合（この jsQR ビルドは Promise）
+```
+
 ### ir_node_client.mjs（CLI。export なし）
 ```
 内部関数契約:
@@ -542,6 +551,14 @@ class NodeStore {
   queueAutodl()/holdersOf(h)/pumpDl()  // 自動 DL は直列（IN_TRANSFERS に従う）
   onMsg(envelope)                  // transfer.feed() で処理済みを除外後、J/B/M/X/W/O/C をここで処理
   shutdown(code)                   // B 送出 → LEAVE → manifest 保存 → exit（SIGINT/SIGTERM でも同じ）
+  emitQr()                         // §115: qrPack ペイロードで qr.svg + invite.txt を書き、復号検証して ASCII QR を出す
+  sendC(again)                     // §115: 手元に部屋記録があるときだけ C を配信（§103 の crat/ho/hor/anonce/cratSalt 付き）
+```
+- **設定ファイル**: `--config <path>`（JSON）。解決順は CLI > ファイル > 環境変数。キー一覧は README と仕様 §115。
+  `data`/`qrOut` の相対パスは設定ファイルのディレクトリ基準で解決する。
+- **部屋作成**（`create`）: 部屋名・pw が無ければ生成し、`room.json`（ブラウザ版 doCreate と同じ形）と
+  `created.json`（0600、`{rid,nm,nmRaw,pw,at}`）を書く。次回以降は `created.json` を再利用して同じ部屋に入る
+  （`force` で作り直し）。作成時の `srvOn` 既定は ON。
 ```
 - `FileTransfer` へは `send = s => ws.mk('C', s)`（アプリ層=chat）。`transfer.feed(msg, fromUid)` が
   Q/H/A/G/K/`~chunk` を吸収し、残りを `onMsg` が見る。`transfer.onNeedBody(h10) -> 'nf' | {ab,n,t}`。

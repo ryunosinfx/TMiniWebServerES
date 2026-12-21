@@ -96,6 +96,70 @@ meta/<h10>.json                   本体に添えたメタ（ブラウザ版の 
 - 逆に、既存メンバーがこのノードの **採決側** にもなっています。ブラウザが誰も常在していない時間帯でも
   新規参加が認証できるのはこのためです。
 
+## 設定ファイル（JSON）
+
+コマンドが長くなるので、接続先・部屋名・ユーザー名・パスワードは JSON にまとめられます。
+`--config` で指定します（**優先順位: CLI > ファイル > 環境変数**）。
+
+```json
+// nodeClient/ir_node_config.example.json をコピーして使ってください
+{
+  "base": "http://192.168.2.14:8080",
+  "room": "my-room",
+  "uid": "SRV1",
+  "pwEnv": "IR_PW",
+  "mode": "server",
+  "data": "./srvdata",
+  "autodl": true,
+  "srvOn": true,
+  "create": true
+}
+```
+
+```sh
+IR_PW='…' node nodeClient/ir_node_client.mjs --config nodeClient/ir_node_config.json
+```
+
+| キー | 対応 CLI | 意味 |
+| --- | --- | --- |
+| `base` | `--base` | 接続先（ブラウザで開いているオリジンと同じにする） |
+| `origin` | `--origin` | 認証 ho/hor に使うオリジン（既定は base を http(s) に正規化） |
+| `room` / `nm` / `rid` | `--room` `--nm` `--rid` | 部屋の特定（認証には部屋名か部屋名 b64url が必要） |
+| `uid` | `--uid` | ノードの参加者 ID |
+| `pw` / `pwEnv` | `--pw` `--pw-env` | 部屋パスワード（`pwEnv` は環境変数名。既定 IR_PW） |
+| `qrStr` / `qrEnv` | `--qr` `--qr-env` | QR ペイロードそのもの（既定環境変数 IR_QR） |
+| `mode` `data` `autodl` `srvOn` `allowEmpty` `rounds` `lanCheck` `once` | 同名的な CLI | 挙動設定（true/false または on/off） |
+| `oa` `mx` `xorig` | — | 作成する部屋の初期値（許可オリジン一覧/最大画像数/許可外オリジンの扱い） |
+| `create` `force` `qrOut` `qrAscii` | `--create` `--force` `--qr-out` `--no-qr-ascii` | 部屋作成と QR 出力（次節） |
+
+`data` や `qrOut` の**相対パスは設定ファイルの置き場基準**で解決します（起動時の cwd に左右されません）。
+
+## 部屋を新規作成する（QR と招待メモを手元に）
+
+`"create": true`（または `--create`）で起動すると、このノードが部屋を作ります。
+`room` が無ければ部屋名（`ROOM-XXXXXX`）を、`pw`/`pwEnv` が無ければパスワードを自動生成します。
+
+```sh
+node nodeClient/ir_node_client.mjs --config ir_node_config.json --create
+```
+
+作成時に手元へ出るもの:
+
+| 出力 | 中身 |
+| --- | --- |
+| `<data>/rooms/<rid>/room.json` | ブラウザ版と同じ部屋記録（`pw` 欄は seed。§6.1） |
+| `<data>/rooms/<rid>/qr.svg` | ブラウザが読み取れる QR（ペイロード `TMIWR1:<部屋名b64url>:<パスワード>`・§6.4） |
+| `<data>/rooms/<rid>/invite.txt` | 招待メモ（URL `…/img_room.html#<部屋名b64url>`、QR ペイロード、パスワード、rid、許可状態） |
+| `<data>/created.json` | 部屋名・パスワードの記録。次回以降の起動で**同じ部屋を再利用**する（0600） |
+| 標準出力 | ASCII QR と QR ペイロード（`--no-qr-ascii` / `"qrAscii": false` で抑止） |
+
+- QR は生成後に**復号して原文一致まで検証**します（ブラウザ版 §6.4 と同じ検証を Node で実行。ログに `復号検証 OK`）。
+- `invite.txt`・`created.json` にはパスワードが平文で入るため、書き出し後に **権限 600** にしています。
+- 以降の起動で同じ `--config`/`--data` を使うと「このノードが作成済みの部屋を再利用」して同じ rid・同じパスワードで入ります
+  （別の部屋にしたいときは `room` を書くか、`--data` を変えてください）。
+- 参加者が増えるとノードは部屋設定 `C`（`srvOn`・`mx`・`oa` と seed 知識証明付き・§6.8/§103）を配信します。
+  **作成時は `srvOn`（サーバーモード許可）が既定 ON** になります（ブラウザ版の作成は既定 OFF）。
+
 ## 常駐設定の例（systemd）
 
 ```ini
@@ -108,8 +172,7 @@ After=network-online.target
 Type=simple
 Environment=IR_PW=部屋のパスワード
 WorkingDirectory=/srv/imgroom-node
-ExecStart=/usr/bin/node /srv/imgroom-node/nodeClient/ir_node_client.mjs \
-  --base https://192.168.2.8:8443 --room 部屋名 --uid SRV1 --pw-env IR_PW --data /var/lib/imgroom-node
+ExecStart=/usr/bin/node /srv/imgroom-node/nodeClient/ir_node_client.mjs --config /etc/imgroom-node.json
 Restart=always
 RestartSec=5
 Nice=10
@@ -129,8 +192,9 @@ WantedBy=multi-user.target
   ブラウザ側が本体を受けてローカル生成します（§111 の挙動どおり）。
 - 削除は **`X` 通知を受けたときだけ** 本体を捨てます。ディスク上のファイルを直接消しても索引は更新されます
   （次回起動時に `bodies/` を見直すため）が、相手の一覧には次回周知まで残ります。
-- 鍵管理（作成者クレーム・C の attest）は扱いません。作成者操作（パスワード再発行、QR 再生成、許可 ON/OFF）は
-  ブラウザ版で行ってください。
+- 部屋設定 `C` は §103 の seed 知識証明（`crat`）付きで配信します（§115）。ただし**作成者鍵（§47 の鍵組・
+  クレーム）は持ちません**。ノードが出す QR はクレーム無し（`TMIWR1:<部屋名>:<pw>`）で、鍵で保護された部屋の
+  作成・パスワード再発行・クレーム付き QR の発行はブラウザ版で行ってください。
 - 部屋の `srvOn` を ON にした **直後に参加した** ブラウザ側のコピーが古いと、その端末がノードの再参加を
   `salt.srvOn` で deny することがあります（`C` の反映待ち。部屋の更新または再読込で収束します）。
 
@@ -149,4 +213,14 @@ WantedBy=multi-user.target
 
 ```sh
 cd browserTest && PLAYWRIGHT_BROWSERS_PATH=../.playwright-browsers node tests/img-node114.mjs
+```
+
+`browserTest/tests/img-conf115.mjs` は §115 の検査です（16 検査すべて OK）。JSON 設定から部屋を作り、
+`qr.svg`（生成後に jsQR で復号検証）と `invite.txt` が出ること、その URL からブラウザがログイン画面の
+部屋名プリフィルを経て参加できること（採決はノードが行う）、ノードの `C` がブラウザに反映されること
+（`srvOn=true`・`cr=SRV1`）、自動 DL と M 周知、再起動時に同じ部屋を再利用して保持を引き継ぎ、
+その本体をブラウザがノードから取れること（約 0.55 s）までを確認します。
+
+```sh
+cd browserTest && PLAYWRIGHT_BROWSERS_PATH=../.playwright-browsers node tests/img-conf115.mjs
 ```

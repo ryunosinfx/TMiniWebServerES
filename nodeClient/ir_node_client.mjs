@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ImageRoom 常駐ノード（サーバーモード相当のヘッドレスクライアント）。
 // ブラウザ版と同じ wire プロトコル（WS エンベロープ + ir フレーム）で部屋に滞在し、
-//   ・既存メンバーの認証採決（W→O）に応じる（ノードが唯一の常駐成员でも部屋に入れる）
+//   ・既存メンバーの認証採決（W→O）に応じる（ノードが唯一の常駐メンバーでも部屋に入れる）
 //   ・自分の保持画像を M で周知し、Q received に応じて本体を配送する（A/H/chunk/G/K）
 //   ・他メンバーの M から新着を見つけて自動 DL する（サーバーモードの自動ダウンロード）
 //   ・J / J{hb:1} / B で生存と退出を伝える（v2.71 §112 の一覧収束と同じ約束）
@@ -9,6 +9,8 @@
 // 保存は OPFS の代わりにファイルシステム（--data の直下に同じ相対パス体系）。
 // 使い方: node nodeClient/ir_node_client.mjs --base http://192.168.2.14:8080 --room 部屋名 --uid SRV1 --pw-env IR_PW --data ./srvdata
 //        （ブラウザの QR をそのまま使える: --qr-env IR_QR。部屋名は #<部屋名b64url> と同じ導出で rid 化）
+//        設定ファイル（接続先・部屋名・ユーザー名・パスワード）: --config ir_node_config.json
+//        部屋の新規作成 + 手元への QR 出力: --config に {"create":true}（qr.svg・invite.txt を書き、端末に ASCII QR も出す）
 import './ir_node_shim.mjs';
 import { parseArgs } from 'node:util';
 import { Y, H, B } from '../wwwroot/Y.js';
@@ -16,9 +18,14 @@ import { WSClient } from '../wwwroot/modules/ws_client.js';
 import { AuthChallenge } from '../wwwroot/modules/auth_challenge.js';
 import { FileTransfer } from '../wwwroot/modules/p2p_file.js';
 import { Protocol } from '../wwwroot/modules/imgroom/ir_protocol.js';
-import { CFG, STORAGE, ridOf, setWsBase, wsUrl, wsNorm, wsLanOk, qrUnpack } from '../wwwroot/modules/imgroom/ir_const.js';
+import { CFG, IR, STORAGE, ridOf, setWsBase, wsUrl, wsNorm, wsLanOk, qrUnpack } from '../wwwroot/modules/imgroom/ir_const.js';
 import { NodeStore } from './ir_node_store.mjs';
+import { qrPack } from '../wwwroot/modules/imgroom/ir_const.js';
+import { qrMatrix, toSvg, toAscii, verifyQr } from './ir_node_qr.mjs';
+import { existsSync, chmodSync, readFileSync } from 'node:fs';
+import { dirname, resolve, isAbsolute } from 'node:path';
 
+const CREATED = 'created.json'; // 作成モードでつくった部屋の特定情報（部屋名・pw）。再起動時の再利用用
 const MODES = ['normal', 'keep', 'sync', 'server'],
 	enc = new TextEncoder(),
 	dec = new TextDecoder();
@@ -47,11 +54,16 @@ const { values: opt } = parseArgs({
 		rounds: { type: 'string' }, // ハッシュ反復数（既定 CFG.HASH_ROUNDS=10）
 		'no-lan-check': { type: 'boolean' }, // LAN 限定チェック（WS_LAN_ONLY）を無効化
 		once: { type: 'boolean' }, // 初期同期（自周知＋既存分の自動 DL 完了）まで待って終了
+		config: { type: 'string' }, // JSON 設定ファイル（接続先・部屋名・ユーザー名・パスワードなど）
+		create: { type: 'boolean' }, // 部屋を新規作成（部屋名・パスワードが無ければ自動生成）
+		force: { type: 'boolean' }, // 手元に room.json があっても作り直す
+		'qr-out': { type: 'string' }, // QR/招待メモの出力先（既定 rooms/<rid>/qr.svg と invite.txt）
+		'no-qr-ascii': { type: 'boolean' }, // 端末に QR を印刷しない
 		help: { type: 'boolean' },
 	},
 });
 if (opt.help) {
-	console.log(`ImageRoom 常駐ノード（クライアント版サーバーモード、APP_VER ${CFG.APP_VER}）
+	console.log(`ImageRoom 常駐ノード（クライアント版サーバーモード、APP_VER ${IR.APP_VER}）
   --base URL      接続先（http/https/ws/wss。ブラウザで開いているオリジンと同じにする）
   --room 部屋名   部屋名から rid を算出  |  --rid <rid> 直接指定
   --uid ID        ノードのユーザー ID
@@ -61,50 +73,129 @@ if (opt.help) {
   --mode server   既定 server。sync/keep/normal も可（§5.7/§6.7 の salt 規則に沿う）
   --autodl on     既定 on。他メンバーの M に出た未保持画像を自動取得する
   --once          初期同期までで終了（検査用）
-  --no-lan-check  WS_LAN_ONLY（LAN アドレス限定）を無効化`);
+  --no-lan-check  WS_LAN_ONLY（LAN アドレス限定）を無効化
+  --config F      JSON 設定ファイル（CLI > ファイル > 環境変数の順）。例:
+                    { "base":"http://192.168.2.14:8080", "room":"部屋名", "uid":"SRV1",
+                      "pwEnv":"IR_PW", "data":"./srvdata", "mode":"server", "create":true }
+  --create        部屋を新規作成。--room が無ければ部屋名を、--pw/IR_PW が無ければパスワードを作る。
+                  作成時、QR（qr.svg）と招待メモ（invite.txt: URL・QR ペイロード・pw）を手元に書き、
+                  端末に ASCII QR も出す（--no-qr-ascii で抑止、--qr-out で出力先）
+  --force         手元に room.json があっても作成し直す
+  --qr-out P      QR/招待メモの出力先（既定 <data>/rooms/<rid>/qr.svg と invite.txt）`);
 	process.exit(0);
 }
 
-const base = opt.base || process.env.IR_BASE || '';
+// ---- 設定解決（CLI > --config JSON > 環境変数）----
+let CF = {};
+if (opt.config) {
+	if (!existsSync(opt.config)) throw Error('--config のファイルがありません: ' + opt.config);
+	CF = JSON.parse(readFileSync(opt.config, 'utf8'));
+	if (!CF || typeof CF !== 'object') throw Error('--config はオブジェクトでありません');
+	// 設定ファイル内の相対パスは「ファイルの置き場」基準で読む（起動時の cwd に左右されない）
+	if (CF.data && !isAbsolute(CF.data)) CF.data = resolve(dirname(opt.config), CF.data);
+	if (CF.qrOut && !isAbsolute(CF.qrOut)) CF.qrOut = resolve(dirname(opt.config), CF.qrOut);
+}
+const sv = (cli, key, dflt = '') => (cli !== undefined && cli !== '' ? String(cli) : CF[key] === undefined ? dflt : String(CF[key]));
+const bv = (cli, key, dflt = false) => {
+	const v = cli !== undefined ? cli : CF[key];
+	if (v === undefined) return dflt;
+	return !(v === false || String(v) === 'off' || +v === 0);
+};
+const base = sv(opt.base, 'base') || process.env.IR_BASE || '';
 if (!base) throw Error('--base がありません（例: --base http://192.168.2.14:8080）');
 const norm = wsNorm(base);
 if (!norm) throw Error('--base が解釈できません: ' + base);
 // --base が ws(s) のときは認証 ho/hor に使うオリジン（http(s)://host:port）に正規化する（§6.2）
-const originHttp = opt.origin ? opt.origin.replace(/^wss?:\/\//, m => (m === 'wss://' ? 'https://' : 'http://')) : norm.replace(/^wss?:\/\//, m => (m === 'wss://' ? 'https://' : 'http://'));
-if (CFG.WS_LAN_ONLY && !opt['no-lan-check'] && !wsLanOk(originHttp)) {
+const originHttp = (sv(opt.origin, 'origin') || norm).replace(/^wss?:\/\//, m => (m === 'wss://' ? 'https://' : 'http://'));
+if (CFG.WS_LAN_ONLY && !opt['no-lan-check'] && CF.lanCheck !== false && !wsLanOk(originHttp)) {
 	throw Error(`接続先 ${originHttp} は LAN アドレスではありません（既定では LAN 限定）。使うなら --no-lan-check`);
 }
 setWsBase(originHttp); // ir_const の location.origin 参照を差し替える（wsUrl がここを見る）
 
 // QR があれば部屋名・パスワードをそこから取る
 let nameB64U = '',
-	pw = opt.pw || process.env[opt['pw-env'] || 'IR_PW'] || '';
-const qrStr = opt.qr || process.env[opt['qr-env'] || 'IR_QR'] || '';
+	nmRaw = sv(opt.room, 'room');
+let pw = sv(opt.pw, 'pw') || process.env[sv(opt['pw-env'], 'pwEnv', 'IR_PW')] || '';
+const qrStr = sv(opt.qr, 'qrStr') || process.env[sv(opt['qr-env'], 'qrEnv', 'IR_QR')] || '';
 if (qrStr) {
 	const u = qrUnpack(qrStr);
 	if (!u) throw Error('--qr が TMIWR1: 形式ではありません');
 	nameB64U = u.nameB64U;
 	if (!pw) pw = u.pw;
 }
-const uid = opt.uid || 'SRV1';
-const mode = opt.mode || 'server';
+const uid = sv(opt.uid, 'uid', 'SRV1');
+const mode = sv(opt.mode, 'mode', 'server');
 if (!MODES.includes(mode)) throw Error('--mode が不正: ' + mode);
-if (!pw) throw Error('部屋パスワードがありません（--pw-env IR_PW か --qr-env IR_QR を使ってください）');
-const dataDir = opt.data || './srvdata';
-const autodl = (opt.autodl || 'on') !== 'off';
-const allowEmpty = (opt['allow-empty'] || 'on') !== 'off';
-let srvOn = (opt['srv-on'] || 'on') !== 'off';
-const rounds = Number(opt.rounds) > 0 ? Number(opt.rounds) : CFG.HASH_ROUNDS || 10;
+const dataDir = sv(opt.data, 'data', './srvdata');
+const autodl = bv(opt.autodl, 'autodl', true);
+const allowEmpty = bv(opt['allow-empty'], 'allowEmpty', true);
+let srvOn = bv(opt['srv-on'], 'srvOn', true);
+const rounds = Number(sv(opt.rounds, 'rounds') || CFG.HASH_ROUNDS || 10) || CFG.HASH_ROUNDS || 10;
+const wantCreate = bv(opt.create, 'create', false),
+	force = bv(opt.force, 'force', false),
+	qrOut = sv(opt['qr-out'], 'qrOut'),
+	qrAscii = !(opt['no-qr-ascii'] || CF.qrAscii === false);
+opt.once = bv(opt.once, 'once', false); // 下の処理共通で見るので解決値を戻す
 
 const store = new NodeStore(dataDir);
-// rid: --rid 直接、または部屋名（--room）/QR の b64url から §7.3 の式で再計算
-let rid = opt.rid || '';
+// 部屋名 b64url（QR > --nm/設定 > --room）と rid を §7.3 の式で決める
+if (!nameB64U) {
+	const nmv = opt.nm || CF.nm;
+	if (nmv) nameB64U = nmv;
+	else if (nmRaw) nameB64U = Y.u2U(enc.encode(nmRaw));
+}
+// 作成モードで部屋名が未指定なら、このノードが前に作成した部屋（created.json）を再利用する。
+// これが無いと再起動のたびに新しい部屋名で作ってしまい、保持データから離れてしまう。
+let reused = false; // このノードが以前作成した部屋に戻る経路（作成し直しではない）
+if (wantCreate && !nameB64U && !nmRaw && !sv(opt.rid, 'rid')) {
+	const prev = await store.readJson(CREATED, null);
+	if (prev && prev.nm) {
+		reused = true;
+		nameB64U = prev.nm;
+		nmRaw = prev.nmRaw || '';
+		if (!pw) pw = prev.pw || '';
+		log('このノードが作成済みの部屋を再利用:', nmRaw || nameB64U, '（' + CREATED + '）');
+	}
+}
+if (wantCreate) {
+	if (!nameB64U) {
+		nmRaw = 'ROOM-' + rndName(6);
+		nameB64U = Y.u2U(enc.encode(nmRaw));
+		log('部屋名を作りました:', nmRaw);
+	}
+	if (!pw) {
+		pw = await AuthChallenge.newPw(CFG.PW_BITS);
+		log('パスワードを生成しました（invite.txt に平文で保存します）');
+	}
+}
+let rid = sv(opt.rid, 'rid');
 if (!rid) {
-	if (!nameB64U && !opt.room) throw Error('--room か --rid か --qr が必要です');
-	if (!nameB64U) nameB64U = Y.u2U(enc.encode(opt.room));
+	if (!nameB64U) throw Error('部屋が特定できません（--room / --nm / --qr / --rid を与えるか、"create": true で作成）');
 	rid = await ridOf(nameB64U);
 }
-log(`rid=${rid} uid=${uid} mode=${mode} origin=${originHttp} data=${dataDir} autodl=${autodl ? 'on' : 'off'}`);
+if (!pw) throw Error('部屋パスワードがありません（--pw / 設定の "pw" / "pwEnv" で指定するか、"create": true で自動生成）');
+
+// 手元の部屋記録（ブラウザ版 room.json と同じ形。pw 欄には seed が入る・§6.1）
+let room = await store.readJson(STORAGE.roomFile(rid), null);
+if (wantCreate && !reused) {
+	if (room && !force) throw Error(`手元に部屋記録があります（${STORAGE.roomFile(rid)}）。作り直すなら --force`);
+	room = {
+		rid, nm: nameB64U, pw: '', pwSalt: AuthChallenge.saltNormal(),
+		srvOn: opt['srv-on'] === undefined && CF.srvOn === undefined ? true : srvOn, // 作成時は既定 ON（§6.8）
+		cr: uid, cg: Date.now(), xorig: CF.xorig === true, oa: Array.isArray(CF.oa) ? CF.oa : [], mx: Number(CF.mx) || 0,
+	};
+	await store.writeJson(STORAGE.roomFile(rid), room); // pw(seed) は下で計算して書き戻す
+	const cinfo = { rid, nm: nameB64U, nmRaw, pw, at: Date.now() }; // 再起動時に同じ部屋へ戻すため（pw 平文・600）
+	await store.writeJson(CREATED, cinfo);
+	try {
+		chmodSync(store.p(CREATED), 0o600); // pw 平文なので他者読取不可に
+	} catch (e) {
+		log('chmod に失敗', CREATED, e.message);
+	}
+	log('部屋を作成しました:', store.p(STORAGE.roomFile(rid)), 'nm=' + nameB64U);
+}
+if (room && opt['srv-on'] === undefined && CF.srvOn === undefined) srvOn = room.srvOn === true; // 採決側 srvOn も部屋記録に合わせる
+log(`rid=${rid} uid=${uid} mode=${mode} origin=${originHttp} data=${dataDir} autodl=${autodl ? 'on' : 'off'}${wantCreate ? ' create=on' : ''}`);
 
 // ---- 認証材料（§6.2/§6.3/§6.7）----
 // 実装（room_app 作成・room_session再参加）は seed = seedSaltedHash(password|**部屋名 b64url**|salt)
@@ -117,6 +208,69 @@ const saltSeed = mode === 'server' ? AuthChallenge.saltNormal() : saltJoin;
 const seed = await AuthChallenge.seed(pw, nameB64U, saltSeed, rounds);
 log('nm=' + nameB64U.slice(0, 24) + ' seedSalt=' + saltSeed + ' joinSalt=' + saltJoin);
 const { ho, hor } = await AuthChallenge.originHashes(originHttp, rounds);
+if (wantCreate && room) {
+	room.pw = seed; // 作成時に計算した seed を保管（ブラウザ版 doCreate と同じ・§6.1）
+	await store.writeJson(STORAGE.roomFile(rid), room);
+}
+
+// ---- 手元への QR 出力（§6.4 のペイロード。作成時、または --qr-out 指定時）----
+if ((wantCreate && !reused) || qrOut) await emitQr(); // 再利用時に QR を毎度書き直す必要は無い
+async function emitQr() {
+	const payload = qrPack(nameB64U, pw),
+		link = originHttp + '/img_room.html#' + encodeURIComponent(nameB64U),
+		lvl = CFG.QR_CORRECT_LEVEL || 'H',
+		md = qrMatrix(payload, lvl),
+		n = md.getModuleCount(),
+		cell = Math.max(2, Math.round((CFG.QR_SIZE_PX || 256) / (n + 8))),
+		dir = qrOut ? (/\.(svg|txt)$/i.test(qrOut) ? dirname(qrOut) : qrOut) : `rooms/${rid}`,
+		svgPath = /\.txt$/i.test(qrOut || '') ? qrOut : dir + '/qr.svg',
+		txtPath = /\.txt$/i.test(qrOut || '') ? qrOut : dir + '/invite.txt';
+	const mem = await store.readJson(STORAGE.roomFile(rid), null) || room || {};
+	await store.write(svgPath, toSvg(md, cell, 4));
+	await store.write(txtPath, [
+		'ImageRoom 招待（APP_VER ' + IR.APP_VER + '）',
+		'  部屋名     : ' + (nmRaw || unB64(nameB64U) || nameB64U),
+		'  rid        : ' + rid,
+		'  接続先     : ' + originHttp,
+		'  URL        : ' + link,
+		'  QR ペイロード: ' + payload,
+		'  パスワード  : ' + pw,
+		'  作成時刻   : ' + new Date(mem.cg || Date.now()).toISOString(),
+		'  サーバーモード許可: ' + (mem.srvOn ? 'ON' : 'OFF') + '（§6.8。ブラウザの部屋設定メニューでも変更可）',
+		'',
+		'注意: このファイルにはパスワードが平文で入っています（権限 600）。',
+		'ブラウザでは QR を読み込むか、URL を開いてこのパスワードを入力してください。',
+	].join('\n') + '\n');
+	for (const f of [svgPath, txtPath]) {
+		try {
+			chmodSync(store.p(f), 0o600); // pw を含むので他者読取不可にしておく
+		} catch (e) {
+			log('chmod に失敗', f, e.message);
+		}
+	}
+	const v = await verifyQr(payload, lvl); // 生成→復号→原文一致（§6.4 と同じ検証を Node で）
+	log(`QR を書きました ${store.p(svgPath)}（${n}x${n}・cell ${cell}px・復号検証 ${v.ok ? 'OK' : 'NG'}` + (v.ok ? '' : ` 復号=${v.decoded}`) + '）');
+	log('招待メモ ' + store.p(txtPath) + '  URL ' + link);
+	if (qrAscii) {
+		console.log('\nこの QR をブラウザで読み取ってください:\n');
+		console.log(toAscii(md, 2));
+		console.log('\nQR ペイロード: ' + payload + '\n');
+	}
+}
+function unB64(u) {
+	try {
+		return dec.decode(Y.U2u(u));
+	} catch {
+		return '';
+	}
+}
+function rndName(len = 6) {
+	const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+	let s = '';
+	const b = crypto.getRandomValues(new Uint8Array(len));
+	for (let i = 0; i < len; i++) s += A[b[i] % A.length];
+	return s;
+}
 
 // ---- ローカル状態（manifest.<uid>.json に相当）----
 const manifest = await store.readJson(STORAGE.manifest(rid, uid), []);
@@ -218,6 +372,7 @@ function authOk(why) {
 	log('認証 OK —', why);
 	frame('J', { uid, gen: jGen, grid: [CFG.GRID_COLS || 4, CFG.GRID_ROWS || 8], md: mode }); // §6.5 名乗り
 	roster.set(uid, { t: joinedAt, md: mode, ls: Date.now() });
+	if (room) sendC(false); // 部屋設定を配る（作成した／手元に room.json がある）
 	announce(); // 自保持を周知（§7.4）
 	startTimers();
 	if (opt.once) onceProbe();
@@ -278,6 +433,24 @@ function startTimers() {
 }
 function dropPeer(u) {
 	peerHolds.delete(u);
+}
+
+// ---- 部屋設定 C（§6.1/§6.8: 作成者が設定と seed を配る。§103 の seed 知識証明を添える）----
+async function sendC(again) {
+	if (!room || !authed) return;
+	const o = {
+		rid, uid, cr: room.cr, cg: +room.cg || 0, pw: seed, pwSalt: room.pwSalt || saltSeed,
+		srvOn, xorig: room.xorig === true, oa: room.oa || [], mx: +room.mx || 0,
+	};
+	const an = 'cr:' + rid + ':' + o.cr + ':' + o.cg;
+	try {
+		const crat = await AuthChallenge.at({ ho, seed, hor, uid: o.cr, salt: o.pwSalt, anonce: an }, rounds);
+		Object.assign(o, { ho, hor, anonce: an, cratSalt: o.pwSalt, crat }); // 検証側が再計算して照合する（§103）
+	} catch (e) {
+		log('C の attest 生成に失敗', e.message);
+	}
+	frame('C', o);
+	log('C 配信' + (again ? '（新参加者へ）' : '') + ' srvOn=' + (srvOn ? 'on' : 'off') + ' cr=' + o.cr);
 }
 
 // ---- M 周知（§7.4: 1 ページ 64 件。sheets 索引は自が配送するスライス）----
@@ -422,6 +595,7 @@ function onMsg(data) {
 				log('参加者増', p.uid, p.md || '', '— 自己紹介と自索引を再周知');
 				frame('J', { to: p.uid, uid: p.uid, at: now, me: { uid, md: mode } }); // 名乗り折返し（§6.5）
 				frame('J', { uid, gen: jGen, grid: [CFG.GRID_COLS || 4, CFG.GRID_ROWS || 8], md: mode });
+				if (room) sendC(true); // 新参加者へ部屋設定を再配信（ブラウザ版と同じ）
 				setTimeout(() => announce(), 1000 + Math.floor(Math.random() * 3000)); // 新参加者へ M（§9.4）
 			}
 			break;
