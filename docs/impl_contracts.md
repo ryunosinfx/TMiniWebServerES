@@ -98,6 +98,7 @@ new FileTransfer({
   .cfg.Q_FLOOD / Q_FLOOD_JITTER      // v2.69 §110: 既知保持者が全員失敗後に to:"*" any:1 で部屋全体へ 1 回照会（保持者だけが応答、非保持は nf を返さない）
   .onFloodHit = fn(h10, fromUid)     // v2.69 §110: 総当り応答で復旧したときの実送信元（診断用。未設定可）
   .cfg.Q_SOFT_MS                   // v2.71 §112: 既知保持者への Q が無応答なら総当り Q を並走（幽霊保持者で REQ_TIMEOUT を浪費しない）
+  .mkK(to, h) / ._onK(o, fromUid)   // v2.71 §112: 受信取り下げ。送出側は _drive を打ち切って _endOut（枠解放・outDone 保持なし）
   .cancel(h10)                            // 消滅破棄（§9.9）
   .onProgress = fn(h10, receivedBytes, totalBytes)
   .onFetchDone = fn(h10, ab) / .onFetchFail = fn(h10, reason)
@@ -197,7 +198,7 @@ I18N.onChange = fn                   // 言語切替時の再描画回调
 ```
 export const CFG = { GRID_COLS:4, GRID_ROWS:8, THUMB_PX:96, SHEET_FMT:'image/jpeg', SHEET_Q:0.72,
   CHUNK_RAW:8192, CHUNK_GAP_MS:100, IN_TRANSFERS:1, OUT_TRANSFERS:2, REQ_TIMEOUT:8000, STALL_MS:10000,
-  MAX_RETRY:2, THUMB_PASS_MS:6, Q_SOFT_MS:2500, PEER_HB_MS:20000, PEER_TTL_MS:70000, SHEET_BCAST_MIN_MS:30000, SHEET_JITTER_MS:10000, TRASH_KEEP_DAYS:30, ZIP_CHUNK_MB:10,
+  MAX_RETRY:2, THUMB_PASS_MS:6, Q_SOFT_MS:2500, PEER_HB_MS:20000, PEER_TTL_MS:150000, SHEET_BCAST_MIN_MS:30000, SHEET_JITTER_MS:10000, TRASH_KEEP_DAYS:30, ZIP_CHUNK_MB:10,
   CAL_WINDOW_PAGES:3, MAX_IMG_BYTES:2*1024*1024, HASH_ROUNDS:10, PW_BITS:512, CAL_VIEW:'month',
   QR_SIZE_PX:256, QR_CORRECT_LEVEL:'H', QR_VERIFY_RETRY:8 }
 export const IR = { W:'W', O:'O', C:'C', J:'J', B:'B', M:'M', S:'S', T:'T', Q:'Q', H:'H', A:'A', G:'G', X:'X' }

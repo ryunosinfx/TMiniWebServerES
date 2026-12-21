@@ -53,6 +53,8 @@ export class FileTransfer {
 	// ---- フレーム生成（§8.2 に完全一致。H の n/t は metaFields=呼び出し側提供）----
 	static mkQ = (to, h, any) => JSON.stringify({ ir: 'Q', to, h, ...(any ? { any: 1 } : {}) }); // any=1 は総当り（§110）
 	static mkA = (to, h, st) => JSON.stringify({ ir: 'A', to, h, st }); // st: ok|nf|busy
+	// v2.71 §112: 受け手が転送を取り下げたことを送出側へ伝える（送出枠の解放）
+	static mkK = (to, h) => JSON.stringify({ ir: 'K', to, h });
 	static mkG = (to, h, miss) => JSON.stringify({ ir: 'G', to, h, miss });
 	static mkHdr = (uid, h, c, m = {}) => JSON.stringify({ ir: 'H', uid, h, n: m.n ?? E, t: m.t ?? E, l: m.l, s: m.s, c });
 	static ok = (h10, to) => h10 + (to ? '@' + to : E); // 送信追跡キー（to 無=ブロードキャスト配信は h10 単独）
@@ -94,6 +96,9 @@ export class FileTransfer {
 				return T;
 			case 'G':
 				cb(this._onG(o, fromUid));
+				break;
+			case 'K': // v2.71 §112: 受信取り下げ
+				cb(this._onK(o, fromUid));
 				return T;
 		}
 		return F;
@@ -262,7 +267,7 @@ export class FileTransfer {
 		if (tp.ack) this._send(tp.ack); // A ok はヘッダより先（§8.2/H 前に A）
 		if (!this._send(tp.hdr)) cb(this._endOut(tp)); // ヘッダ送出不可なら打ち切り
 		else
-			for (let i = 0; i < tp.chunks.length && !this.dead; i++) {
+			for (let i = 0; i < tp.chunks.length && !this.dead && !tp.stop; i++) { // v2.71 §112: 取り下げで打ち切る
 				this._send(tp.chunks[i]); // CHUNK_GAP_MS 間隔・OUT_TRANSFERS 上限（Pico 送信バッファ保護 §8.6）
 				tp.last = now();
 				await this._sleep(this.cfg.CHUNK_GAP_MS);
@@ -272,9 +277,20 @@ export class FileTransfer {
 	_endOut(tp) {
 		if (!this.out.delete(tp.k)) return; // 多重終了ガード
 		this.busyOut--;
+		if (tp.stop) return; // v2.71 §112: 取り下げ済みは再送用保持をしない（メモリも枠も空ける）
 		// G 再送に備え chunks を暫定保持（§9.3.4）
 		this.outDone.set(tp.k, { chunks: tp.chunks, at: now() });
 		this._w(() => this.outDone.delete(tp.k), this.gHoldMs);
+	}
+	_onK(o, fromUid) {
+		// v2.71 §112: 相手が受信をやめた転送は途中で止める。放っておくと 1 転送 19 秒級の
+		// 送出（OUT_TRANSFERS 既定 2）を無駄に占有し、以後の Q が busy／総当り無応答になって
+		// 「時間が経つと取れなくなる」原因になる。
+		if (o.to !== this.uid) return;
+		const k = FileTransfer.ok(o.h, fromUid),
+			tp = this.out.get(k);
+		if (tp) tp.stop = T;
+		this.outDone.delete(k);
 	}
 	async _onG(o, fromUid) {
 		const k = FileTransfer.ok(o.h, fromUid),
@@ -310,6 +326,9 @@ export class FileTransfer {
 			const r = await this._attempt(q, holder).catch(e => ({ why: e.message }));
 			if (r.ab) {
 				this.rr.set(q.h10, (st + k + 1) % hs.length); // 次回は別 holder から（集中回避）
+				// v2.71 §112: 個別 Q が無応答でも Q_SOFT_MS で並走した総当りが救うことがある。
+				// その場合は §110 と同じ診断（誰から取れたか）を残す。
+				if (holder !== '*' && r.from && r.from !== holder) this.onFloodHit && this.onFloodHit(q.h10, r.from);
 				return cb(q.res(r.ab), this.onFetchDone && this.onFetchDone(q.h10, r.ab));
 			}
 			why = r.why;
@@ -343,7 +362,11 @@ export class FileTransfer {
 			this._send(FileTransfer.mkQ('*', h10, 1));
 		}, this.cfg.Q_SOFT_MS);
 		try {
-			const a = await this._race(this._take(p, 'a'), this.cfg.REQ_TIMEOUT); // A 待ち REQ_TIMEOUT
+			let a = await this._race(this._take(p, 'a'), this.cfg.REQ_TIMEOUT); // A 待ち REQ_TIMEOUT
+			// v2.71 §112: 並走総当りを出した後は一往復ぶんの猶予を追加する。応答は送出側 jitter
+			// （Q_FLOOD_JITTER）でわずかに遅れることがあり、ここで捨てると K で送出を中断させ、
+			// 直後の最終総当りは「送出中」のために無応答となって失敗してしまう（実測で再現）。
+			if (a === N && p.flooded) a = await this._race(this._take(p, 'a'), this.cfg.REQ_TIMEOUT);
 			if (a === N) return { why: `${holder}: A なし（REQ_TIMEOUT）` };
 			if (a.st === 'nf') return { why: `${holder}: nf`, nf: T };
 			if (a.st !== 'ok') return { why: `${holder}: ${a.st}` };
@@ -450,6 +473,8 @@ export class FileTransfer {
 	_failIn(it, why) {
 		if (it.done) return;
 		it.done = T;
+		// v2.71 §112: 受信を取り下げたことを送出側へ伝える（送出枠と帯域の無駄遣いを止める）
+		if (it.fromUid && this.cfg.CANCEL_K !== false) this._send(FileTransfer.mkK(it.fromUid, it.h10));
 		this._cw(it.stall);
 		if (this.in.get(it.h10) === it) this.in.delete(it.h10);
 		for (let i = 0; i < it.c; i++) it.v[i] = N; // bitmap 放棄（メモリ解放）

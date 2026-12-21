@@ -463,6 +463,7 @@ seedSaltedHash は期間ソルト付きで、**有効期限**を持つ（§4 計
 | `H` | 本体転送開始ヘッダ | `to` 宛先 | `{"ir":"H","uid":"PONKO","h":"<h10>","n":"…b64u","t":"image/jpeg","l":1234567,"s":890123,"c":109}` |
 | `A` | 応答ステータス | `to` 宛先 | `{"ir":"A","to":"PONJI","h":"<h10>","st":"ok"\|"nf"\|"busy"}` |
 | `G` | chunk 再送要求 | `to` 宛先 | `{"ir":"G","to":"PONKO","h":"<h10>","miss":[12,40]}` |
+| `K` | 受信取り下げ（v2.71 §112） | `to` 宛先 | `{"ir":"K","to":"PONKO","h":"<h10>"}`（受け手が cancel/timeout/STALL で受信をやめた転送を送出側が打ち切り、送出枠を解く） |
 | `X` | 画像削除通知 | 全体 | `{"ir":"X","h":"<h10>"}`（投稿者の削除操作。受信側もゴミ箱へ論理削除、§9.8） |
 
 - 「`to` 宛先」も中継上は broadcast のため、`to` が自分以外なら受信側で無視
@@ -658,6 +659,8 @@ msg  ≒ 11.0 KB
 | `REQ_TIMEOUT` | 8000ms | `Q`/`T` 応答待ち。タイムアウト時 1 回再送 |
 | `STALL_MS` | 10000 | 転送相手のフレーム途絶でウォッチドッグ破棄・再試行（§8.6） |
 | `MAX_RETRY` | 2 | chunk 欠落（`G`）再送回数 |
+| `Q_SOFT_MS` | 2500 | 既知保持者への `Q` が無応答なら総当り `Q` を並走（§112） |
+| `PEER_HB_MS` / `PEER_TTL_MS` | 20000 / 150000 | 生存通知 `J{hb:1}` 周期と、観測の途切れた参加者を一覧から除く期限（§112） |
 | `SHEET_BCAST_MIN_MS` / `SHEET_JITTER_MS` | 30000 / ≤10000 | 新規画像の `M` broadcast 最小間隔と加算ランダム遅延（§8.6） |
 | `TRASH_KEEP_DAYS` | 30 | ゴミ箱保持日数。超過で物理削除スイープ（§9.8） |
 | `ZIP_CHUNK_MB` | 10 | 一括 DL の ZIP 分割サイズ（§9.10） |
@@ -3282,11 +3285,13 @@ APP_VER 2.42。
   1. **サーバが退出を中継**（`SampleServer.js`）: `leaveRoom` で削除した条目（socket 一致・
      期限切れいずれ）について、残った成员へアプリ層 `{"ir":"B","uid":…}` を中継する。
      `enterRoom` の `onClose = () => {}` 上書きを撤廃し、close→leaveRoom を常に機能させる。
-     タブクローズにもゾンビ切断（60〜70 s）にも効く。
+     タブクローズにもゾンビ切断（60〜70 s）にも効く。ただし同一 userId の生存条目が残る場合
+     （再接続後に旧接続の close が遅延到達）は中継しないガードを併せる（検査時の所見 2）。
   2. **アプリ側の二重防御**（`room_session.js`）: 既知成员のフレーム到着で最終観測 `ls` を更新
      （`_observePeer`。未参加の uid を一覧に入れない）、自端末は 20 秒周期で軽量な生存通知
-     `J{hb:1}`（受信側は折返し・鍵通知をせずに touch のみ）、`PEER_TTL_MS`（既定 70 秒）観測の
-     無い参加者を 10 秒周期の sweep で除く。ページ離脱時は `pagehide` で `leaveNotice()`（B のみ送出、
+     `J{hb:1}`（受信側は折返し・鍵通知をせずに touch のみ）、`PEER_TTL_MS`（既定 150 秒）観測の
+     無い参加者を 10 秒周期の sweep で除く。TTL を生存通知の 7 倍以上にとるのは、隠れタブの
+     タイマ間引き（約 1 分周期）で hb 自体が遅れる端末があるため（誤除去は保持者表示の消失につながる）。ページ離脱時は `pagehide` で `leaveNotice()`（B のみ送出、
      接続は切らない＝リロード復帰時も再 J で戻る）。
   3. **退出者の保持情報の即時掃除**: `room_app` の participants ハンドラで一覧からの消失を差分検出し、
      `Collection.forgetPeer`（peerHolds / holdersEver / online / declined）と
@@ -3299,11 +3304,40 @@ APP_VER 2.42。
   6. **反映順序と間引き**: participants イベントで重い `setItems`/`cal.refresh` を 60 ms デバウンス、
      軽い `paintParts` を先に実行。`_touchParticipant` は実変化（新規・mode 変化）時のみ発火し、
      M ページ毎の連発で全再計算が走るのを止めた（3 台時の CPU 詰まり対策）。
-- 設定（`ir_const.js` CFG）: `Q_SOFT_MS: 2500`, `PEER_HB_MS: 20000`, `PEER_TTL_MS: 70000`。
-- 検査: **未実施**（次工程）。新規 `browserTest/tests/img-leave112.mjs` で
-  タブクローズ後の除去秒数／退出者の保持情報除去／幽霊時の失敗メッセージ／総当り並走の
-  実測秒数／TTL sweep／静穏時の生存維持を検証し、`img-room`・`img-fetch110`・`img-ws108`・
-  `img-spec` の回帰を確認する予定。
+  7. **取り下げた転送を送出側に伝える（`K` フレーム）**: 受け手が `cancel`／タイムアウト／停止（STALL）で
+     受信をやめても、送出側は chunk を送り続け `OUT_TRANSFERS`（既定 2）の枠を 1 転送 10〜20 秒級で
+     占有していた。占有が続くと以後の Q が `busy`（総当りでは無応答）になり、**「3 人になると取れない」
+     「時間が経つと取れなくなる」の第二の因**になっていた。`_failIn` が `{"ir":"K","to","h"}` を送り、
+     送出側は `_drive` のループを打ち切って `_endOut` で枠を解き、G 再送用の保持もしない（`outDone` 破棄）。
+     旧バージョンの端末は K を無視するだけで従来動作になる（後方互換）。
+- 設定（`ir_const.js` CFG）: `Q_SOFT_MS: 2500`, `PEER_HB_MS: 20000`, `PEER_TTL_MS: 150000`。
+- 検査（新規 `browserTest/tests/img-leave112.mjs`／chromium・開発サーバ 8080・3 台構成、
+  数値は最終ツリーでの実測）:
+  - `lv2Roster3` / `lv2BeeHolderListed` / `lv2PeerThumbOk`: 3 人の参加者表と、後参加者への
+    既知保持者（M）の到達とサムネイル表示 ✓
+  - `lv2HbKeepsPeers`: 静穏 25 秒後も全参加者の最終観測が 12 秒以内（`J{hb:1}` が届いており、
+    TTL で誤って除去されないこと）✓
+  - `lv2SoftFlood`: 既知保持者が個別 `Q` に無応答でも **3.1 秒**で取得（従来は A 待ち 8 秒＋総当り）✓
+  - `lv2TtlSweep`: 通信を止めた端末（context offline）は sweep で 2〜3.6 秒で除去
+    （検査では `PEER_TTL_MS` を 20 秒に短縮。既定 150 秒）✓
+  - `lv2PageCloseFast`: タブを閉じた端末は他クライアントの一覧から **8 ms** で消える
+    （サーバの close→B 中継。従来は 120 秒待っても消えなかった）✓
+  - `lv2PeerStatePruned`: 退出者の `peerHolds` / `holdersEver` / `online` / シート索引が
+    すべて掃除されている ✓
+  - `lv2GhostFastFail`: 誰も持たない画像の失敗表示は **318 ms**（従来は幽霊へ Q を投げて 16〜24 秒）✓
+  - `lv2CancelFreesSender`: 受信取り下げ後、送出側の送出枠は **8 ms** で戻る
+    （`CHUNK_GAP_MS` を 300 ms に緩めた状態で放置すれば約 20 秒占有された）✓
+  - `lv2LeaveOnNav`: ページ離脱（pagehide で B）→ 一覧反映 2〜23 ms ✓
+  - 回帰: `img-room`・`img-ws108`（SPEC108）・`img-hiber`・`img-fetch110`・`img-thumb111`・
+    `img-mobile`・`img-scale`・`img-ratio`・`img-spec`（SPEC OK）で CHECKFAIL なし ✓
+- 検査時の所見:
+  1. 当初 `img-fetch110` の総当り救援が失敗した。個別 `Q` の A 待ち（REQ_TIMEOUT）で放棄 →
+     `K` で送出を中断 → 直後の最終総当りは「送出中」のため無応答、という連鎖で、応答が送出側
+     jitter（`Q_FLOOD_JITTER` ≤1400 ms）でわずかに遅れただけでも再現する。並走総当りを出した
+    後は A をもう一往復待つようにして解消（同検査は連続 2 回 OK）。
+  2. サーバの close→B 中継は、同一 userId の生存条目が残るケース（再接続後に旧接続の close が
+     遅延到達）で、生きている参加者を他クライアントの一覧から誤って消した（join 直後の M 到達
+     待ちと重なって検査に露呈）。削除後に同じ userId の条目が残っていれば B を中継しないガードを入れた。
 - 既知: サーバの中継は SampleServer 側の改修であり、**サーバの再起動が必要**（Caddy 越しの
   実機も同じ）。`PEER_TTL_MS` は自端末には適用しない（自端末の除去はサーバ中継に委ねる）。
   生存通知 J は 20 秒ごとに 1 帧/端末。幽霊が「保持者なし」に見えるまで最大 70 秒（サーバが

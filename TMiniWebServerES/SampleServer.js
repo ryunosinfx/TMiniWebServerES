@@ -53,6 +53,10 @@ const Chat = {
 			if (g.socket !== socket) try {
 				await g.socket.close();
 			} catch (e) { /* 既に閉じた接続 */ }
+			// v2.71 §112: 同じ userId の条目が他にも残っている（再接続で再 ENTER 済み）なら、
+			// 旧接続の close で退出告知をしてはいけない。生きている参加者を他クライアントの
+			// 一覧から誤って消すことになる（旧接続の close 遅延到達が主な経路）。
+			if (uL.some(x => x.userId === g.userId)) continue;
 			const others = uL.filter(x => x.userId !== g.userId);
 			if (others.length) await Chat.sendForRoom(others, JSON.stringify({ ir: 'B', uid: g.userId }), g.userId);
 		}

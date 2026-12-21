@@ -1276,7 +1276,7 @@ export class RoomSession {
 	_peerSweep() {
 		if (this._dead || this.dead || !this._st.authed) return;
 		const cfg = (this.settings && this.settings.cfg) || {},
-			ttl = Number(cfg.PEER_TTL_MS ?? 70000);
+			ttl = Number(cfg.PEER_TTL_MS ?? 150000);
 		if (ttl <= 0) return;
 		const now = Date.now();
 		for (const x of [...this._st.participants]) {
