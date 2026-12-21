@@ -502,3 +502,51 @@ app.title / hdr.usage / hdr.mode.normal / hdr.mode.sync / hdr.mode.server / hdr.
 2. この契約からの逸脱（あれば理由と、仕様/契約のどちらを合わせたか）
 3. 追加 i18n キー一覧
 4. 未実装の TODO とその理由
+
+---
+
+## Node.js 常駐ノード（nodeClient/） — v2.73 §114
+
+ブラウザ版のサーバーモード（§5.7）と同等の動きをする画面なしクライアント。ブラウザ側モジュールを
+そのまま Node で import して wire 互換を保つ（独自の通信・転送実装は持たない）。
+
+### ir_node_shim.mjs
+```
+import するだけで global に self / window{btoa,atob} / location{origin,href} を用意する。
+CompressionStream/DecompressionStream/WebSocket が無ければ import 時に throw（Node 22 以上を要求）。
+location は wwwroot/const.js がモジュールスコープで読むだけのプレースホルダ。実接続先は
+ir_const.setWsBase() で決める（--base から正規化して呼ぶ）。
+```
+
+### ir_node_store.mjs
+```
+class NodeStore {
+  constructor(root)                      // 保存ルート（既定 ./srvdata）
+  p(rel) -> 絶対パス                      // root 外への脱出は throw
+  isEf/read/readText/readJson(rel,dflt)   // 不存在は null / dflt
+  write(rel, data|u8|string)              // mkdir -p 後、`<path>.tmp<pid><n>` → rename（原子的）
+  writeJson/del/list(rel)/mkdirp
+  heldH10() -> string[]                   // bodies/ 直下のファイル名（= h10）
+}
+```
+- 保存レイアウトは `STORAGE` と同じ相対語彙: `rooms/<rid>/manifest.<uid>.json`, `bodies/<h10>`,
+  `meta/<h10>.json`。ブラウザの OPFS と**ディスク共有はしない**（相互運用は wire 上のみ）。
+
+### ir_node_client.mjs（CLI。export なし）
+```
+内部関数契約:
+  connect()                        // WSClient + ENTER/HB/HB 破棄 + 再接続（ws_client 標準）
+  startAuth()/sendW(again)/maybeEndVote()/authOk()/fail()   // §6.2 参加側。need は認証窓で見た J の uid
+  voteFor(o, fromUid)              // §6.2 採決側。mode/salt/srvOn/origin/pw を審査して O{to,anonce,ok}
+  announce()/mPages()              // §7.4 M（1 ページ 64 件。sheets は空=スライス非配送）
+  queueAutodl()/holdersOf(h)/pumpDl()  // 自動 DL は直列（IN_TRANSFERS に従う）
+  onMsg(envelope)                  // transfer.feed() で処理済みを除外後、J/B/M/X/W/O/C をここで処理
+  shutdown(code)                   // B 送出 → LEAVE → manifest 保存 → exit（SIGINT/SIGTERM でも同じ）
+```
+- `FileTransfer` へは `send = s => ws.mk('C', s)`（アプリ層=chat）。`transfer.feed(msg, fromUid)` が
+  Q/H/A/G/K/`~chunk` を吸収し、残りを `onMsg` が見る。`transfer.onNeedBody(h10) -> 'nf' | {ab,n,t}`。
+- `h10` の再検証は `Y.B2U(H.d(u8, rounds))`（ブラウザと同一実装。rounds=CFG.HASH_ROUNDS）。
+- **seed は `AuthChallenge.seed(pw, 部屋名b64url, salt)`**（実コード room_app:1347 / room_session:1306 に合わせた。
+  仕様 §4 の `ridB64U` 表記との差は仕様 §114 に注記済み。`--rid` 単独では認証不可）。
+- サーバーモード参加の可否は既存メンバーの採決（`room.srvOn`）で決まる。ノード側の既定は
+  `--srv-on on`（部屋の `C` で知るまで暫定）。採決者 0 名のときは `--allow-empty`（既定 on）で単独認証。
