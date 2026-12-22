@@ -225,7 +225,8 @@ node nodeClient/ir_node_client.mjs --help   # 全オプション
 - できる: 自動 DL・画像の配給・参加採決への応答、部屋作成と QR 招待の発行、設定の JSON 保存、再起動後の再参加。
 - できない: 閲覧 UI・投稿・ゴミ箱操作（ブラウザから）。Node 版の保存はディスク上の通常ファイルなので物理的な保護が必要。
 - 詳細: [nodeClient/README.md](nodeClient/README.md)（運用手順）／仕様は `docs/img_room_spec.md` §5.7・§114・§115。
-  アプリのホームにある「?（バックアップとレストア）」にも同じ役割の解説があります。紹介ページは [landing.html](landing.html) の I 節。
+  アプリのホームにある「?（バックアップとレストア）」にも同じ役割の解説があります。
+  どのモードで参加すべきかの選び分け図は [landing.html](landing.html) の J 節にあります。紹介ページは [landing.html](landing.html) の I 節。
 
 ## スタティックファイルのサービング
 

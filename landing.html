@@ -149,7 +149,7 @@ npm run server        # 0.0.0.0:8080 で静的配信 + WebSocket 中継が起動
 
 	<h2><span class="tally">E</span>仕様とテスト</h2>
 	<table>
-	<p class="note">サーバー（中継）とは別に、<b>画像を配り続ける端末（サーバーモード／Node.js 常駐ノード）</b>の起こし方は <a href="#secI">I 節</a> にあります。</p>
+	<p class="note">サーバー（中継）とは別に、<b>画像を配り続ける端末（サーバーモード／Node.js 常駐ノード）</b>の起こし方は <a href="#secI">I 節</a>、どのモードを選ぶかは <a href="#secJ">J 節</a> にあります。</p>
 		<tr><th>仕様書</th><td><code>docs/img_room_spec.md</code>（v2.78・追加仕様履歴込み）</td></tr>
 		<tr><th>実装契約</th><td><code>docs/impl_contracts.md</code>（モジュール別の振る舞い）</td></tr>
 		<tr><th>回帰テスト</th><td>Playwright 30 本（<code>browserTest/tests/</code>、部屋/仕様/デモ/退避/性能/縮小/10万枚/モバイル/比率/セキュリティ/バックアップ拡張）が常時 green</td></tr>
@@ -274,6 +274,42 @@ node nodeClient/ir_node_client.mjs --help</pre>
 		<div class="warnbox"><b>📓 できること / できないこと</b><br>できる: 常駐しての自動 DL・画像の配給・参加採決への応答、部屋の新規作成と QR 招待の発行（QR SVG と招待メモ）、設定の JSON 保存、再起動後の再参加。<br>できない: 閲覧 UI・投稿・ゴミ箱操作（これらはブラウザから）。Node 版の保存はディスク上のふつうのファイルなので、その端末は物理的に守っておく必要があります。</div>
 		<p class="note">設定項目の一覧は <code>nodeClient/README.md</code>、仕組みは <code>docs/img_room_spec.md</code> §114・§115。アプリホームの「?（バックアップと レストア）」にも、この役割の説明があります。</p>
 	</div>
+
+	<h2 id="secJ"><span class="tally">J</span>どのモードで参加する？（選び分け）</h2>
+	<p class="note">モードはログインの時（ログイン済み画面から後からでも）に選びます。部屋の作成者が
+	「⚙️ 部屋設定」で許可していないと「サーバー」は選べません。決め手は <b>「電源を切っているあいだも、この部屋の写真を取り出せるか」</b> です。</p>
+	<figure class="diagram">
+		<div class="flow" id="secJ-cards">
+			<div class="fnode">
+				<b>ふだんは撮って投稿。見るだけなら時々</b>
+				<span>通常（都度取得）</span>
+				<span class="fsub">自分の端末には溜めない。見るたびに他の保持者から受け取る。停電中は誰も取り出せない</span>
+			</div>
+			<div class="fnode">
+				<b>日常使うスマホ・タブレット</b>
+				<span>通常（取得保持）</span>
+				<span class="fsub">一度取得した実体を端末に残す。圏外でも、前に取得した写真は表示できる（配るのは画面を開いている間だけ）</span>
+			</div>
+			<div class="fnode">
+				<b>何台あっても同じ一覧を使いたい</b>
+				<span>同期</span>
+				<span class="fsub">一覧（インベントリ）をサーバーに預ける。同じ名前で参加すればどの端末からでも続きから。実体は転送で受け取る</span>
+			</div>
+			<div class="fnode">
+				<b>部屋の写真をつねに取り出せるようにしておきたい</b>
+				<span>サーバー（I 節）</span>
+				<span class="fsub">部屋に常に入り、自動 DL で全画像を保持して他の端末に配る。画面なしなら Node.js 常駐ノードへ</span>
+			</div>
+		</div>
+		<figcaption>左から「見るだけ」「手元に残す」「一覧を共有」「配り続ける」の順に、部屋の備えが厚くなります。
+			1 台でも「サーバー」があるあいだは、他の端末が全部落ちているあいだも写真が取り出せます。</figcaption>
+	</figure>
+	<div class="warnbox"><b>⚠️ 1 点故障だけはやめておく</b><br>
+	「サーバー」を 1 台だけに頼ると、その端末が壊れた瞬間に画像の配給手が居なくなります。
+	鍵やパスワードは権限の証明であって、失われた画像本体を取り戻す魔法ではありません（G 節）。
+	余裕があれば保持者を 2 台（例: 常駐ノード 1 台 + 普段使う PC を「同期」で）にしておくと安心です。</div>
+	<p class="note">サーバーモードの起こし方（Node.js 版を含む）は <a href="#secI">I 節</a>、
+	バックアップとレストアの手順は G 節、アプリ内でもホームの「?」に同じ説明があります。</p>
 
 	<footer>ImageRoom v2.78 · アプリは GitHub Pages、データは自宅 LAN。 · <a href="./setup.html">Setup</a> · <a href="./docs/img_room_spec.md">Spec</a></footer>
 </div>
