@@ -613,6 +613,6 @@ TMWS_MAX_WS / TMWS_WS_STALE_MS / TMWS_MAX_CONN（従来どおり・§108 の接�
 - 検査: `node browserTest/verify-landing.mjs` が `srv-ok`（本文に サーバーモード／常駐ノード／
   `ir_node_client.mjs`）、`secI`、`stor-ok`、`overflowX`/`mobileOverflow` が false、`errs` 空を検査する。
   節や語を変えたらこの検査も更新すること。
-- 節番号 tallies は末尾に増やす（v2.79 で I・J）。モードの選び分け図は  の  4 枚と
-   の  検査で結合している。カードの文言はアプリのモード表示
-  （ /  /  / ）と揃える。
+- 節番号 tallies は末尾に増やす（v2.79 で I・J）。モードの選び分け図は `#secJ-cards` の `.fnode` 4 枚と
+  `verify-landing.mjs` の `secJ` 検査で結合している。カードの文言はアプリのモード表示
+  （`mode.normal.fetch` / `mode.normal.keep` / `mode.sync` / `hdr.mode.server`）と揃える。
