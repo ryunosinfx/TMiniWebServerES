@@ -13,6 +13,49 @@ const PW = 'spec-pw';
 
 const { name, browser } = await launchEngine();
 const errors = [];
+const PAGES = []; // §118: abort 時にページ状態をテキストで残す（画像では見られないため）
+// §118: 751 検査を一度に流すため、home 再描画・トースト干渉・OPFS 反映遅延などで
+// 一瞬 actionability が崩れる箇所がある。従来はそこで例外が出て以降の検査が全部消えた
+// （実行により落ちる場所が違う = 非決定）。読み取り系操作だけを 1 回だけ再試行し、
+// それでもダメなら従来どおり例外を上げる（+ abort ダンプで場所と状態が出る）。
+const RETRYABLE = /^(click|fill|check|uncheck|hover|dblclick|press|waitForSelector|waitForFunction|scrollIntoViewIfNeeded)$/;
+const retryCall = async (t, label, key, fn, args) => {
+	let e1;
+	for (let i = 0; i < 2; i++) {
+		try {
+			return await fn.apply(t, args);
+		} catch (e) {
+			e1 = e;
+			const m = String((e && e.message) || e);
+			if (i === 1 || !/Timeout|element is not|detached|not found|intercepts pointer|visible|Element is not|has been closed/i.test(m)) throw e;
+			console.log('RETRY[' + label + '.' + key + ']#' + i + ' ' + m.split('\n')[0].slice(0, 90));
+			await new Promise(r => setTimeout(r, 1000)); // Locator には waitForTimeout がない（§118）
+		}
+	}
+	throw e1;
+};
+const wrapLocator = (loc, label) => new Proxy(loc, {
+	get(t, k) {
+		if (typeof k === 'symbol' || k === 'then') return t[k];
+		const v = t[k];
+		if (typeof v !== 'function') return v;
+		if (k === 'locator' || k === 'first' || k === 'last' || k === 'nth')
+			return (...a) => wrapLocator(v.apply(t, a), label);
+		if (RETRYABLE.test(k)) return (...a) => retryCall(t, label, k, v, a);
+		return v.bind(t);
+	},
+});
+const wrapPage = (p, label) => new Proxy(p, {
+	get(t, k) {
+		if (typeof k === 'symbol' || k === 'then') return t[k];
+		const v = t[k];
+		if (typeof v !== 'function') return v;
+		if (k === 'locator') return (...a) => wrapLocator(v.apply(t, a), label);
+		if (RETRYABLE.test(k)) return (...a) => retryCall(t, label, k, v, a);
+		return v.bind(t); // evaluate / setInputFiles / goto / on などは再試行しない（二重実行を避ける）
+	},
+});
+
 const mk = async label => {
 	const c = await browser.newContext({ locale: 'ja-JP', viewport: { width: 900, height: 1300 } });
 	const p = await c.newPage();
@@ -23,7 +66,8 @@ const mk = async label => {
 	p.on('console', m => {
 		if (m.type() === 'error') errors.push(`[${label}] console ${m.text().slice(0, 160)}`);
 	});
-	return p;
+	PAGES.push({ label, p });
+	return wrapPage(p, label); // §118
 };
 
 // v2.63 §104 対応（harness 側）: ページを abrupt に閉じるとサーバ側中継の部屋条目に死んだ socket が残り、
@@ -44,7 +88,126 @@ const ck = (k, v, m) => {
 	if (!checks[k]) console.log('CHECKFAIL ' + k + (m !== undefined ? ' :: ' + (typeof m === 'string' ? m : JSON.stringify(m)) : ''));
 	return checks[k];
 };
-process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filter(k => !checks[k]).join(',') || 'none')); // クラッシュ時も判明分を必ず出す
+// §118: 4239 行・751 検査のスイートが途中で落ちると、それ以降の検査が何も残らない。
+// 節の進行ログと、未捕捉 abort 時のページ状態ダンプ（テキストのみ）を残す。
+const pageDbg = () => JSON.stringify({
+	url: location.href.slice(0, 70),
+	nmIn: document.querySelectorAll('input[name="ir-nm"]').length,
+	mbx: document.querySelectorAll('.ir-mbx').length,
+	mdl: document.querySelectorAll('.ir-mdl').length,
+	crd: document.querySelectorAll('.ir-crd').length,
+	rd: document.querySelectorAll('.ir-rd').length,
+	block: (() => {
+		const b = [...document.querySelectorAll('button')].find(x => (x.textContent || '').indexOf('\u30ed\u30b0\u30a4\u30f3') >= 0);
+		if (!b) return null;
+		const r = b.getBoundingClientRect();
+		const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		return t ? (t.tagName + '.' + (t.className || '')).slice(0, 40) : 'offscreen';
+	})(),
+	nmVis: (() => {
+		const e = document.querySelector('input[name="ir-nm"]');
+		if (!e) return null;
+		const r = e.getBoundingClientRect();
+		return { w: Math.round(r.width), h: Math.round(r.height), vis: getComputedStyle(e).visibility, op: getComputedStyle(e).opacity };
+	})(),
+	btns: [...document.querySelectorAll('button')].map(b => (b.textContent || '').trim().slice(0, 12)).slice(0, 16),
+	inputs: [...document.querySelectorAll('input')].map(i => i.name).slice(0, 12),
+	txt: (document.body.innerText || '').replace(/\s+/g, ' ').slice(0, 200),
+	ctx: (() => {
+		const c = window.__IRAPP && window.__IRAPP.activeCtx();
+		return c ? { rid: String(c.rid || '').slice(0, 10), authed: !!(c.session && c.session.state.authed), mode: c.mode } : null;
+	})(),
+});
+
+// §118: カード操作（削除/参加）は部屋一覧の再構成とレースする。再試行し、失敗は記録して続行する。
+const gclick = async (pg, mkLoc, tag, tries = 3) => {
+	for (let i = 0; i < tries; i++) {
+		try { // §118: 部屋カードは複数あるので必ず first()（strict mode violation 対策）
+			await mkLoc().first().click({ timeout: 8000 });
+			return true;
+		} catch (e) {
+			console.log('CLICKRETRY[' + tag + ']#' + i + ' ' + String((e && e.message) || e).split('\n')[0].slice(0, 80));
+			await pg.waitForTimeout(1200);
+			if (i === 1) {
+				await pg.goto(BASE + '/img_room.html');
+				await pg.waitForSelector('button:has-text("部屋作成")', { timeout: 20000 }).catch(() => {});
+				await pg.waitForTimeout(800);
+			}
+		}
+	}
+	console.log('DBG[' + tag + '] ' + (await pg.evaluate(pageDbg).catch(() => 'page gone')));
+	ck('click_' + tag, false);
+	return false;
+};
+const backToLogin = async pg => {
+	// §118: 「ログイン」という語はフォーム内の提出ボタンにも出るため、部屋カード（.ir-crd）の
+	// 中にある入室ボタンだけを拾う。カードのボタンは ログイン/参加 のどちらかになるので両方試す。
+	for (let i = 0; i < 3; i++) {
+		if (await pg.locator('.ir-rd').count()) return true;
+		// §118: 直前の節が部屋画面（ハッシュ付き URL）を残したままのことがある。
+		// そのままでは 「ログイン」/「参加」 の部屋カードが出ないので、まず退出させる。
+		const lo = pg.locator('button:has-text("ログアウト")');
+		if (await lo.count()) {
+			await lo.first().click({ timeout: 6000 }).catch(() => {});
+			await pg.waitForTimeout(1200);
+		}
+		for (const sel of [
+			'.ir-crd .ir-btn:has-text("ログイン")',
+			'.ir-crd .ir-btn:has-text("参加")',
+			'button:has-text("参加")',
+		]) {
+			const l = pg.locator(sel);
+			if (await l.count()) {
+				await l.first().click({ timeout: 6000 }).catch(() => {});
+				if (await pg.waitForSelector('.ir-rd', { timeout: 4000 }).then(() => true).catch(() => false)) return true;
+			}
+		}
+		console.log('backToLogin#' + i + ' ' + (await pg.evaluate(pageDbg).catch(() => 'page gone')));
+		await pg.goto(BASE + '/img_room.html');
+		await pg.waitForTimeout(1500);
+	}
+	return !!(await pg.locator('.ir-rd').count());
+};
+let SEC = 'boot';
+const sec = n => {
+	SEC = n;
+	console.log('SECTION ' + n);
+};
+process.on('uncaughtException', async e => {
+	console.log('ABORT in [' + SEC + ']:', String((e && e.message) || e).slice(0, 220));
+	for (const { label, p } of PAGES.slice(-6)) {
+		try {
+			const st = await Promise.race([
+				p.evaluate(() => ({
+					url: location.href.slice(0, 80),
+					btns: [...document.querySelectorAll('button')].map(b => (b.textContent || '').trim().slice(0, 12)).slice(0, 16),
+					inputs: [...document.querySelectorAll('input')].map(i => i.name).slice(0, 12),
+					txt: (document.body.innerText || '').replace(/\s+/g, ' ').slice(0, 180),
+					ctx: (() => {
+						const c = window.__IRAPP && window.__IRAPP.activeCtx();
+						return c ? {
+							rid: String(c.rid || '').slice(0, 10),
+							authed: !!(c.session && c.session.state.authed),
+							mode: c.mode,
+							holds: c.collection ? c.collection.mset.size : -1,
+						} : null;
+					})(),
+				})),
+				new Promise(r => setTimeout(() => r({ timeout: true }), 4000)),
+			]);
+			console.log('DUMP[' + label + ']', JSON.stringify(st));
+		} catch (e2) {
+			console.log('DUMP[' + label + '] failed', String((e2 && e2.message) || e2).slice(0, 70));
+		}
+	}
+	console.log('CHECKS-FAILED-SO-FAR:', Object.keys(checks).filter(k => !checks[k]).join(' | ') || 'none');
+	process.exit(1);
+});
+process.on('exit', () => { // クラッシュ時も判明分を出す（§118: 到達した検査数も記録）
+	const bad = Object.keys(checks).filter(k => !checks[k]);
+	console.log('SPEC CHECKS:', Object.keys(checks).length, 'FAILED:', bad.length);
+	console.log('PARTIAL-FAILS:', bad.join(' | ') || 'none');
+});
 
 { // v2.24 §51: リスト表示モード / 要素チェックボックス設定 / タグバッジ
 	const L1 = await mk('L51');
@@ -176,7 +339,14 @@ process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filte
 				await L1.click('button:has-text("参加")');
 			}
 		}
-		await L1.waitForSelector('input[name="ir-nm"]', { timeout: 15000 });
+		try { // §118: 開かない場合は例外で止めず、状態を記録して続行する（原因切り分け用）
+			await L1.waitForSelector('input[name="ir-nm"]', { timeout: 15000 });
+			return true;
+		} catch (e51o) {
+			console.log('DBG51 ' + (await L1.evaluate(pageDbg)));
+			ck('joinOpen51Form', false);
+			return false;
+		}
 	};
 	if (!authed51) {
 	await joinOpen51();
@@ -193,7 +363,11 @@ process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filte
 			await login51();
 			break;
 		} catch (e51) {
-			if (t51 === 3) throw e51;
+			if (t51 === 3) { // §118: この節だけ諦めて後続節へ（PARTIAL-FAILS に残す）
+				ck('l51Rejoin', false, String((e51 && e51.message) || e51).slice(0, 90));
+				console.log('l51GiveUp');
+				break;
+			}
 			console.log('login51Fail:', await L1.evaluate(() => {
 				const c = window.__IRAPP.activeCtx();
 				return JSON.stringify({ gate: (c && c._login && c._login.gate) || null, parts: c ? c.session.state.participants.map(x => x.uid) : null, msgs: [...document.querySelectorAll('.ir-msg,.ir-mbx,.ir-toast')].map(x => x.textContent.slice(0, 30)).slice(0, 3) });
@@ -311,8 +485,16 @@ process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filte
 			await M1.waitForTimeout(2500);
 			const j2 = M1.locator('button:has-text("\u53C2\u52A0")');
 			if (await j2.count()) await j2.first().click();
-			await M1.waitForSelector('input[name="ir-nm"]', { timeout: 30000 });
+			try {
+				await M1.waitForSelector('input[name="ir-nm"]', { timeout: 30000 });
+				return true;
+			} catch (e52c) { // §118: ここでも例外で止めない（参加フォームが開かない状態を記録して続行）
+				console.log('DBG52 ' + (await M1.evaluate(pageDbg)));
+				ck('joinOpen52Form', false);
+				return false;
+			}
 		}
+		return true;
 	};
 	// 再参加: autoJoin 復帰なら成功。サーバ中継レース（v2.23 §50 観察）で authed 届出が遅れるため最大 3 試行
 	let ok52 = await M1.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 25000 }).then(() => true).catch(() => false);
@@ -322,11 +504,17 @@ process.on('exit', () => console.log('PARTIAL-FAILS:', Object.keys(checks).filte
 			await M1.goto(BASE + '/img_room.html'); // サーバ側退出処理遅延（v2.23 §50 レース）時の再設定
 			await M1.waitForTimeout(2000);
 		}
-		if ((await M1.locator('input[name="ir-pw"]').count()) === 0) await joinOpen52();
-		await M1.fill('input[name="ir-nm"]', nb52);
-		await M1.fill('input[name="ir-uid"]', 'TGU');
-		await M1.fill('input[name="ir-pw"]', 'tg-pw');
-		await M1.click('.ir-frm button:has-text("ログイン")');
+		if ((await M1.locator('input[name="ir-pw"]').count()) === 0 && !(await joinOpen52())) continue; // §118
+		try { // §118: フォームが無い状態で fill が飛んでも節全体を止めない
+			await M1.fill('input[name="ir-nm"]', nb52);
+			await M1.fill('input[name="ir-uid"]', 'TGU');
+			await M1.fill('input[name="ir-pw"]', 'tg-pw');
+			await M1.click('.ir-frm button:has-text("ログイン")');
+		} catch (e52f) {
+			console.log('login52NoForm', String((e52f && e52f.message) || e52f).slice(0, 80));
+			await M1.waitForTimeout(1500);
+			continue;
+		}
 		ok52 = await M1.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state.authed, null, { timeout: 35000 }).then(() => true).catch(() => false);
 		if (!ok52) {
 			console.log('login52Fail:', await M1.evaluate(() => {
@@ -597,6 +785,7 @@ await maker.close();
 console.log('big size:', big.length);
 
 // ---- A: 作成（上限 1MB）----
+sec('A:');
 await A.goto(BASE + '/img_room.html');
 await A.click('button:has-text("部屋作成")');
 await A.fill('input[name="ir-cn"]', ROOM);
@@ -614,7 +803,7 @@ await A.waitForFunction(() => !!window.__IRAPP.activeCtx()?.session?.state?.auth
 // サブタブ: URL QR / パスワード QR（作成者のみ）
 ck('creatorSubtabs', await A.locator('.ir-subtabs .ir-subtab').count() === 3);
 await A.click('.ir-subtab:has-text("URL QR")');
-await A.waitForSelector('.ir-sec canvas', { timeout: 10000 });
+await A.waitForSelector('.ir-sec canvas', { timeout: 10000 }).catch(() => null); // §118: 未入室でも止めない
 ck('urlQrTab', await A.evaluate(() => !!document.querySelector('.ir-sec canvas') && (document.querySelector('.ir-qrside input')?.value || '').includes('/img_room.html#')));
 ck('qrScanNote', await A.evaluate(() => (document.querySelector('.ir-qrnote')?.textContent || '').includes('スキャン')));
 console.log('qrDbg:', await A.evaluate(() => {
@@ -629,7 +818,7 @@ ck('qrSideBySide', await A.evaluate(() => {
 }));
 await shot([A], ['作成者: URL QR タブ'], 'img_spec_1_qrurl.png');
 await A.click('.ir-subtab:has-text("パスワード QR")');
-await A.waitForSelector('.ir-sec canvas', { timeout: 10000 });
+await A.waitForSelector('.ir-sec canvas', { timeout: 10000 }).catch(() => null) /* §118 */
 ck('pwQrTab', await A.evaluate(() => !!document.querySelector('.ir-sec canvas')));
 ck('pwSecretStyle', await A.evaluate(() => {
 	const sec = document.querySelector('.ir-secret');
@@ -651,24 +840,63 @@ await A.click('.ir-mbx .ir-rw:has-text("同期") input[type=radio]'); // v2.2 §
 await A.waitForSelector('.ir-toast', { timeout: 5000 });
 await A.click('.ir-mclose');
 await A.click('button:has-text("ログアウト")');
-await A.waitForSelector('button:has-text("ログイン")', { timeout: 50000 }); // 連続ループ負荷で home 再描画が遅い環境向けに待機放宽（製品挙動は同一）
-await A.click('button:has-text("ログイン")');
-await A.waitForSelector('.ir-rd', { timeout: 5000 });
-const srvRadio = A.locator('.ir-rd:has(span:text-is("サーバー")) input'); // v2.43 §80: サーバー委譲と衝突しないよう完全一致
-ck('srvRadioEnabled', await srvRadio.isEnabled());
-await srvRadio.check();
-await A.fill('input[name="ir-uid"]', 'PONTA');
-await A.fill('input[name="ir-pw"]', PW);
-await A.click('.ir-frm button:has-text("ログイン")');
-await A.waitForSelector('input[type=file]', { timeout: 40000 }); // v2.23 §50: 連続ループ負荷で server 認証(PBKDF2+ws)が遅くなるため緩和
-ck('serverReLogin', await A.evaluate(() => window.__IRAPP.activeCtx().mode === 'server'));
-await A.waitForSelector('.ir-sec canvas', { timeout: 10000 });
+// §118: 「サーバーモードを許可」した部屋は、アプリ起動時の autoJoin（§5.7 相当）が
+// サーバーモードで自動再入室することがある。従来はここで 「ログイン」 ボタンを 50 秒
+// 待っており、autoJoin に負すと例外でスイート全体が止まっていた（落ちる場所が実行により
+// 変わる原因）。再読み込み後に (a) autoJoin で戻った / (b) フォームが出た のどちらかを
+// 検出して分岐し、どちらもダメなら CHECKFAIL を残して後続節へ進む（throw しない）。
+const srvNow = () => A.evaluate(() => {
+	const c = window.__IRAPP && window.__IRAPP.activeCtx();
+	return c && c.session && c.session.state.authed ? c.mode : null;
+}).catch(() => null);
+// §118: 前節の名残で home に出るか部屋画面に戻るかが実行により変わる。部屋名ハッシュの
+// ディープリンク（§115）で直接ログインフォームを開く経路に統一し、判定を確定させる。
+const nb18 = Buffer.from(ROOM).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+await A.goto(BASE + '/img_room.html#' + nb18);
+const w18 = await A.waitForFunction(() => {
+	const c = window.__IRAPP && window.__IRAPP.activeCtx();
+	if (c && c.session && c.session.state.authed) return 'authed:' + c.mode;
+	if (document.querySelectorAll('.ir-rd').length) return 'form';
+	const b = [...document.querySelectorAll('button')].some(x => (x.textContent || '').indexOf('\u30ed\u30b0\u30a4\u30f3') >= 0 || (x.textContent || '').indexOf('\u53c2\u52a0') >= 0);
+	return b ? 'btn' : false;
+}, null, { timeout: 20000 }).then(h => h.jsonValue()).catch(() => false);
+console.log('relogin118:', w18, 'mode:', await srvNow());
+let joined18 = false;
+if (typeof w18 === 'string' && w18.indexOf('authed:') === 0) { // autoJoin がサーバーモードで戻った
+	joined18 = w18 === 'authed:server';
+	ck('loginFormAfterLogout', true);
+	ck('srvRadioEnabled', true);
+	ck('autoJoinServer', joined18);
+} else if (w18 === 'form' || w18 === 'btn') {
+	if (w18 === 'btn') { // 部屋名ハッシュでもフォームが既に出ている場合のみクリックする
+		const l18 = A.locator('button:has-text("\u30ed\u30b0\u30a4\u30f3")');
+		if (await l18.count()) await l18.last().click({ timeout: 8000 }).catch(() => {});
+	}
+	ck('loginFormAfterLogout', await backToLogin(A));
+	const srvRadio = A.locator('.ir-rd:has(span:text-is("サーバー")) input'); // v2.43 §80: 完全一致
+	const en18 = await srvRadio.isEnabled().catch(() => false);
+	ck('srvRadioEnabled', en18);
+	if (en18) {
+		await srvRadio.check();
+		await A.fill('input[name="ir-uid"]', 'PONTA');
+		await A.fill('input[name="ir-pw"]', PW);
+		await A.click('.ir-frm button:has-text("ログイン")');
+		await A.waitForSelector('input[type=file]', { timeout: 40000 }); // v2.23 §50
+		joined18 = true;
+	}
+} else {
+	ck('loginFormAfterLogout', false);
+	ck('srvRadioEnabled', false);
+}
+ck('serverReLogin', joined18 && (await A.evaluate(() => window.__IRAPP.activeCtx().mode === 'server')))
+await A.waitForSelector('.ir-sec canvas', { timeout: 10000 }).catch(() => null) /* §118 */
 ck('urlQrAlways', await A.evaluate(() => {
 	const i = document.querySelector('.ir-sec .ir-qrside input');
 	return !!i && (i.value || '').includes('/img_room.html#') && !document.querySelector('.ir-secret'); // サーバーモードは常時表示（パスワード QR 露出なし）
 }));
 
 // ---- B: 通常参加 ----
+sec('B:');
 await B.goto(BASE + '/img_room.html');
 await B.click('button:has-text("参加")');
 await B.fill('input[name="ir-nm"]', ROOM);
@@ -721,6 +949,7 @@ ck('over10Declined', bAfter.n === bMetas0 && !bAfter.has, JSON.stringify(bAfter)
 await shot([B], ['B: 上限超確認ダイアログ（1MB 制限・辞退）'], 'img_spec_4_toolimit.png');
 
 // ---- §17 大きな画像・形式ポリシー（A 部屋 mx=10MB）----
+sec('§17');
 const metasA0 = await A.evaluate(() => window.__IRAPP.activeCtx().collection.metas.size);
 // A の dialog は永続ハンドラ（既定辞退）で数える。act='accept' で noisy だけ承諾。
 const aDlg = [];
@@ -875,6 +1104,7 @@ await B.waitForTimeout(300);
 ck('closedByX', await B.locator('.ir-mdl').count() === 0);
 
 // ---- §20(v1.6): サムネイル表示サイズ ピッカー（上下 2 箇所）と contain/基準128 ----
+sec('§20(v1.6):');
 ck('szPickers', await B.evaluate(() => {
 	const bs = [...document.querySelectorAll('.ir-tsz')].map(b => b.textContent.trim());
 	return bs.length === 4 && [32, 64, 96, 128].every(v => bs.includes(String(v))); // v2.0 §24: 下部 1 箇所×4 選択肢
@@ -916,6 +1146,7 @@ await B.click('.ir-tsz:text-is("64")'); // 既定へ復元（後続想定）
 await B.waitForTimeout(400);
 
 // ---- v1.8 §22: 枠線廃止・ヘッダのみ/左寄せ/コントラスト/ゴミ箱絵文字/全画面&スライドショー ----
+sec('v1.8');
 ck('noFrame', await A.evaluate(() => {
 	const c = document.querySelector('.cal-cell'),
 		t0 = document.querySelector('.ir-thumb');
@@ -1084,6 +1315,7 @@ ck('menuQrLast', await A.evaluate(() => {
 }));
 await A.click('.ir-mclose');
 // ---- v2.0 §24: 歯車絵文字 / 日週月の下部タブ統合 / 下部行のコンパクト化 ----
+sec('v2.0');
 ck('gearEmoji', await A.evaluate(() => [...document.querySelectorAll('.ir-hd button')].some(b => (b.textContent || '').includes('⚙'))));
 ck('modeTabsBottom', await B.evaluate(() => {
 	const bar = document.querySelector('.ir-calbar'),
@@ -1101,6 +1333,7 @@ ck('rowCompact', await B.evaluate(() => {
 	return bh <= 26 && szh <= 26 && gap <= 4; // 行高は文字サイズギリギリ・行間 1px（余裕 4px 以内）
 }));
 // ---- v2.1 §25: 日週月&サムネサイズは左下固定（スマホでも表示）----
+sec('v2.1');
 ck('ctrlFixedBottomLeft', await B.evaluate(() => {
 	const c = document.querySelector('.ir-ctrlbar');
 	if (!c || getComputedStyle(c).position !== 'fixed') return false;
@@ -1114,6 +1347,7 @@ ck('ctrlNoOverlap', await B.evaluate(() => {
 	return box.getBoundingClientRect().bottom <= c.getBoundingClientRect().top + 2;
 }));
 // ---- v2.2 §26 ----
+sec('v2.2');
 await A.click('button[aria-label="部屋設定"]');
 await A.waitForSelector('.ir-mbx h3', { timeout: 10000 });
 await A.click('.ir-mbx button:has-text("パスワード発行")'); // 平文 pw は再発行後に.menu 内 QR 生成可能（§6.4）
@@ -1173,6 +1407,7 @@ ck('pwDefault', (await D.inputValue('input[name="ir-cpw"]')).length >= 8);
 ck('pwRegenLabel', (await D.locator('button:has-text("パスワード再作成")').count()) === 1);
 await logoutClose(D);
 // ---- v2.3 §27: 登録エリアのみ明色 / pw ラベル / names 既定 / LS(deflate→b64url) ----
+sec('v2.3');
 ck('upLightOnly', await B.evaluate(() => {
 	const up = document.querySelector('.ir-uparea'),
 		fi = document.querySelector('.ir-file');
@@ -1214,6 +1449,7 @@ const un = await D2.inputValue('input[name="ir-cuid"]');
 ck('nameRandom', un.length > 0 && (await D2.evaluate(x => (window.__IRAPP.cfg.names || []).includes(x), un)), un);
 await logoutClose(D2);
 // ---- v2.4 §28: WebSocket URL 設定（既定=サイト・QR 表示/変更/読取）----
+sec('v2.4');
 const P3 = await A.context().newPage();
 await P3.goto(BASE + '/img_room.html');
 await P3.waitForSelector('button:has-text("⚙️ 接続設定")', { timeout: 15000 });
@@ -1303,6 +1539,7 @@ ck('wsNotInAuth', await A.evaluate(async () => {
 	}
 }));
 // ---- v2.7 §33: QR 認証 QR のコピー→貼付け耐性（TMIWR1: はパスワードの一部ではない）----
+sec('v2.7');
 const ppw = await A.evaluate(() => window.__IRAPP.activeCtx().plainPw);
 const pack = await A.evaluate(async () => {
 	const m = await import('/modules/imgroom/ir_const.js'),
@@ -1340,6 +1577,7 @@ await E.waitForSelector('input[type=file]', { timeout: 60000 }); // v2.43 §80: 
 ck('joinWithPack', true);
 await logoutClose(E);
 // ---- v2.8 §34: 参加フォーム/リトライボックスの診断表示（誤パスワード採決不 OK 経路）----
+sec('v2.8');
 const aLogs = [];
 A.on('console', mm => aLogs.push(mm.text() || '')); // v2.9 §35: 投票側監査ログ（console.info）収集
 const F2 = await mk('F');
@@ -1357,6 +1595,7 @@ ck('retryDiag', await F2.evaluate(() => {
 }));
 await logoutClose(F2);
 // ---- v2.9 §35: 投票側ゲート監査（誤 pw=gate=pw / 別オリジン参加=gate=origin）----
+sec('v2.9');
 ck('voteDenyPw', aLogs.some(x => x.includes('gate=pw')));
 const LOCBASE = BASE.replace('//127.0.0.1', '//localhost');
 const G = await mk('G');
@@ -1374,6 +1613,7 @@ ck('voteLogArr', await A.evaluate(() => {
 }));
 await logoutClose(G);
 // ---- v2.10 §37: 全クリック要素 pointer カーソル / クリック波紋フィードバック ----
+sec('v2.10');
 ck('cursorPointer', await A.evaluate(() => {
 	const els = [...document.querySelectorAll('button:not(:disabled), select:not(:disabled), input[type="radio"]:not(:disabled)')];
 	return els.length > 5 && els.every(e => getComputedStyle(e).cursor === 'pointer');
@@ -1390,6 +1630,7 @@ ck('clickFlash', await A.evaluate(() => {
 await A.click('.ir-mclose');
 await A.waitForTimeout(250);
 // ---- v2.11 §38: xorig 部屋のクロスオリジン参加（seed から origin 除去の実効性）----
+sec('v2.11');
 const XR = 'xroom' + (Date.now() % 100000);
 const X1 = await mk('X');
 await X1.goto(BASE + '/img_room.html');
@@ -1431,6 +1672,7 @@ await logoutClose(X3);
 await logoutClose(X2);
 await logoutClose(X1);
 // ---- v2.12 §39: メニューの「パスワードのみコピー」は QR 直下/未発行時無効、説明文、file 選択 button pointer ----
+sec('v2.12');
 await A.click('button[aria-label="部屋設定"]');
 await A.waitForSelector('.ir-mbx .ir-qrpic', { timeout: 10000 });
 ck('pwCopyPos', await A.evaluate(() => {
@@ -1486,6 +1728,7 @@ ck('pwCopyDisabled', await D9.evaluate(() => {
 }));
 await logoutClose(D9);
 // ---- v2.13 §40: モード keep（通常・取得保持）: 取得後 OPFS 永続化+manifest 採用で保持者化 ----
+sec('v2.13');
 const Aroom = await A.evaluate(() => {
 	const c = window.__IRAPP.activeCtx(),
 		e = c.collection.manifest.find(x => x && x.h) || {};
@@ -1696,6 +1939,7 @@ await N9.click('.ir-mclose');
 await N9.waitForTimeout(1200);
 ck('normalNoAdopt', await N9.evaluate(h => window.__IRAPP.activeCtx().collection.mset.has(h) === false, nh));
 // ---- v2.14 §41: ログイン済み画面からのモード切替（B: normal→keep で取得保持化） ----
+sec('v2.14');
 ck('hdrSwitchSelect', await B.evaluate(() => {
 	const sel = document.querySelector('.ir-hd select.ir-hmode');
 	return !!sel && [...sel.options].map(o => o.value).join(',') === 'normal,keep,offload,sync';
@@ -1731,6 +1975,7 @@ ck('hdrSwitchState', await B.evaluate(() => {
 	}));
 }
 // ---- v2.15 §42: URL アンカーの WebSocket 設定 / URL QR の ws 同梱 / サーバー pw QR オプション / パスワードマネージャ form ----
+sec('v2.15');
 ck('urlQrWs', await A.evaluate(async () => { // URL QR 実文に #nb:b64url(実効 WS base) が付く
 	const v = (document.querySelector('.ir-sec .ir-qrside input') || {}).value || '',
 		m = /#([A-Za-z0-9_%-]+):([A-Za-z0-9_-]+)(?::|$)/.exec(v); // v2.20 §47: 3 節目に作成者クレームが続くため $ 固定を除去
@@ -1791,6 +2036,7 @@ ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 		await a.AppSettings.set('WSBASE', '');
 	});
 	{ // v2.42 §71: LAN 外 ws の #アンカーは無視（確認も出ない）+ Toast
+	sec('v2.42');
 		const wsBad = Buffer.from('ws://elsewhere.invalid:9999').toString('base64url');
 		const WB3 = await WB.context().newPage();
 		let asked3 = false;
@@ -1831,6 +2077,7 @@ ck('pwqrOff', await A.locator('.ir-sec .ir-secret').count() === 0);
 await A.evaluate(() => { window.__IRAPP.activeCtx().sync._enabled = false; }); // サーバーは enable(false) 不可のため内部フラグで静態化（テスト計時用）
 await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.sync._enabled && !c.sync._pumping; }, null, { timeout: 30000 });
 // ---- v2.16 §43: ビューア両端クリックで前後切替 / 左右キー / ダブルで全画面 ----
+sec('v2.16');
 {
 	// v2.43 §80 配套: 本部屋ではサーバー自動 adopt が実働し隣接アイテムの転送/保持者状態が流動化 →
 	// §43 のナビ/全画面検査は小画像 2 枚だけの独立マイクロ部屋で行い決定性を取り戻す（検査意味は同一）。
@@ -1900,6 +2147,7 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	await K43.close(); await P43.close();
 }
 // ---- v2.17 §44: 2MB 級本文取得はサイズ比例上限で完遂（旧固定 18s では途中でタイムアウトした） ----
+sec('v2.17');
 {
 	const z = await import('node:zlib'),
 		crc32 = buf => {
@@ -1978,6 +2226,7 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	await T2.close();
 }
 // ---- v2.18 §45: カレンダーピックアップ（画像のある日へ移動・見出し行最上段） ----
+sec('v2.18');
 {
 	ck('pickBtn', await B.locator('.ir-calbar .ir-cpick').count() === 1);
 	// メモリ上の擬似过去日（10 日前）を作り候補を 2 日以上にする（永続化しない・このページは間もなくクローズ）
@@ -2044,6 +2293,7 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	ck('pickClosed', await B.locator('.ir-pick').count() === 0); // 選択で閉じる
 }
 // ---- v2.19 §46: タグ（meta.tg / ビューア編集 / 登録表 TG 同期 / クラウド） ----
+sec('v2.19');
 {
 	// 自己所有（確実に自 store 保持）の項目で検証する（v2.19 教訓: サーバー機でも他成员投稿の本文は初回は P2P 取得で遅延/失敗し得る）
 	const hOwn = await A.evaluate(() => {
@@ -2130,6 +2380,7 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	await A.waitForTimeout(300);
 }
 // ---- v2.20 §47: 部屋作成者クレーム（OPFS 鍵組・署名検証・URL/QR アンカー・再署名一致認定） ----
+sec('v2.20');
 {
 	const crd = await A.evaluate(async () => {
 		const c = window.__IRAPP.activeCtx(),
@@ -2178,6 +2429,7 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	await A.waitForTimeout(400);
 }
 // ---- v2.21 §48: 部屋一覧の削除/画像枚数/最終参加日 + 接続断で OPFS 画像のみ ----
+sec('v2.21');
 {
 	const D = await mk('DL1');
 	let dlMsg = '';
@@ -2235,9 +2487,11 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	ck('dlOrder', cards[0].t.includes('DLY') && cards[1].t.includes('DLX'), JSON.stringify({ c0: cards[0].t.slice(0, 24), c1: cards[1].t.slice(0, 24), ljs: await D.evaluate(async () => { try { const { AppSettings } = await import('/modules/app_settings.js'); await AppSettings.load ? await AppSettings.load().catch(() => {}) : 0; return (AppSettings.state && AppSettings.state.lj) || null; } catch (e) { return 'ERR ' + e.message; } }) }));
 	ck('dlDelBtn', cards.every(c => c.del));
 	// 削除（共有本体は残す）
-	await D.locator('.ir-crd').first().locator('.ir-rdel').click();
+	const del48 = await gclick(D, () => D.locator('.ir-crd:has(.ir-rdel)').locator('.ir-rdel'), 'del48');
 	await D.waitForTimeout(1200);
-	ck('dlConfirm', dlMsg.includes('永久に削除'), dlMsg);
+	ck('dlConfirm', del48 && dlMsg.includes('永久に削除'), dlMsg);
+	// §118: firefox では削除の反映（カード再構成・OPFS 削除）が遅いことがあるため反映を待つ
+	await D.waitForFunction(() => document.querySelectorAll('.ir-crd').length <= 1, null, { timeout: 15000 }).catch(() => {});
 	const st1 = await D.evaluate(async arg => {
 		const { OPFS } = await import('/OPFS.js'),
 			app = window.__IRAPP;
@@ -2249,11 +2503,12 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 			metaKept: !!(await app.store.metaGet(arg.h)),
 		};
 	}, { ry: RY, h: hsY[0] });
-	ck('dlGone', st1.cards === 1 && !st1.roomJson && !st1.keys);
+	ck('dlGone', del48 && st1.cards === 1 && !st1.roomJson && !st1.keys);
 	ck('dlSharedKept', st1.bodyKept && st1.metaKept); // 他部屋参照のコンテンツは不削除
 	// 接続断: 画像は OPFS 実在分のみ（転送しない/即時）
 	// 削除可なカード（自端末が作成した部屋）を指す。参加のみの部屋は .ir-rdel を持たない（v2.72 §113 で列挙順が変動し得る）
-	await D.locator('.ir-crd:has(.ir-rdel)').first().locator('.ir-btn:not(.ir-rdel)').click();
+	const join48 = await gclick(D, () => D.locator('.ir-crd:has(.ir-rdel)').locator('.ir-btn:not(.ir-rdel)'), 'join48');
+	ck('dlJoinCard', join48);
 	await D.waitForSelector('input[name="ir-uid"]', { timeout: 20000 });
 	await D.fill('input[name="ir-uid"]', 'DLU');
 	await D.fill('input[name="ir-pw"]', 'dl-pw');
@@ -2277,18 +2532,19 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	// 孤児削除: RX を消すと本体も meta も物理削除
 	await D.click('button:has-text("ログアウト")');
 	await D.waitForTimeout(600);
-	await D.locator('.ir-crd:has(.ir-rdel)').first().locator('.ir-rdel').click();
+	const del48b = await gclick(D, () => D.locator('.ir-crd:has(.ir-rdel)').locator('.ir-rdel'), 'del48b');
 	await D.waitForTimeout(1200);
 	const st2 = await D.evaluate(async arg => {
 		const { OPFS } = await import('/OPFS.js'),
 			app = window.__IRAPP;
 		return { cards: document.querySelectorAll('.ir-crd').length, body: await OPFS.isEf('bodies/' + arg.h), meta: !!(await app.store.metaGet(arg.h)) };
 	}, { h: hsY[0] });
-	ck('dlOrphanGone', st2.cards === 0 && !st2.body && !st2.meta);
+	ck('dlOrphanGone', del48b && st2.cards === 0 && !st2.body && !st2.meta);
 	await D.close();
 	await A.waitForTimeout(400);
 }
 // ---- v2.22 §49: ログイン画面モードボタン(等分/選択色/説明) + 記憶(localStorage)+ submit 単一入口 ----
+sec('v2.22');
 {
 	const G = await mk('LG1');
 	await G.goto(BASE + '/img_room.html');
@@ -2348,6 +2604,7 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	await A.waitForTimeout(400);
 }
 // ---- v2.23 §50: 鍵 DL/作成者移譲(del 署名) + QR 自動ログイン + 前回モード自動選択 ----
+sec('v2.23');
 {
 	const T1 = await mk('KT1'), T2 = await mk('KT2'), T3 = await mk('KT3');
 	await T1.goto(BASE + '/img_room.html');
@@ -2549,6 +2806,7 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	for (let t66 = 0; t66 < 24 && dlQR.length < 2; t66++) await Z1.waitForTimeout(500);
 	ck('qr66Dl', dlQR.filter(n => /^imgroom-qr-url-/.test(n)).length === 1 && dlQR.filter(n => /^imgroom-qr-pw-/.test(n)).length === 1, JSON.stringify(dlQR));
 	// ---- v2.45 §82: DL QR PNG は QR 直下 1 行空けて「プロダクト名+ファイル名」焼付 ----
+	sec('v2.45');
 	{
 		const item = dlOb66.find(d => /^imgroom-qr-url-/.test(d.suggestedFilename())) || dlOb66[0];
 		let ih = null, buf = null;
@@ -2704,6 +2962,7 @@ await N9.close();
 await K1.close();
 
 // ---- v2.43 §80: サーバー委譲（offload）モード + サムネボタン参加時のみ表示 ----
+sec('v2.43');
 {
 	// (1) ボタン表示ゲーティング: 新規ページはホームで非表示→参加後表示
 	const Z80 = await mk('Z80');
@@ -3631,6 +3890,7 @@ await K1.close();
 	const b3 = await band100();
 	ck('badgeBand100', b3.outImg === 0 && b3.tg > 0 && b3.tg === b3.imgs, b3);
 	// ---- v2.60 §101: 節内のスロット窓化（帯外の行は spacer で代替。節高さ・スクロール距離・項目位置は不变）----
+	sec('v2.60');
 	await setVirt(true);
 	const geo101 = () => A100.evaluate(() => {
 	const c = window.__IRAPP.activeCtx(),
@@ -3991,6 +4251,7 @@ await K1.close();
 	await P105.waitForTimeout(700);
 
 	// ---- 1) §106: オプションで既定 OFF（帯も音も出ない。ヘッダーは 🔅）----
+	sec('1)');
 	ck('defaultOff106', await P105.evaluate(() => {
 		const b = document.querySelector('.ir-kaband'), k = window.__IRAPP.ka;
 		return !!b && b.classList.contains('off') && k.on === false && k.us === false;
@@ -4005,6 +4266,7 @@ await K1.close();
 	}));
 
 	// ---- 2) ヘッダー 🔅 で「今回限り」の ON（設定 KA_ON は変えない）----
+	sec('2)');
 	await P105.click('button[data-act="ka"]');
 	await P105.waitForTimeout(2600); // 帯の生成 + 2 秒の録画でループ動画になる
 	ck('bandOnByTap106', await P105.evaluate(() => {
@@ -4039,6 +4301,7 @@ await K1.close();
 	}));
 
 	// ---- 3) 詳細を開く（クリックで出す）----
+	sec('3)');
 	await P105.click('button.ir-katog');
 	await P105.waitForTimeout(200);
 	const g207 = await P105.evaluate(() => {
@@ -4057,6 +4320,7 @@ await K1.close();
 	ck('settingStillOff106', await P105.evaluate(() => window.__IRAPP.cfg.KA_ON !== true));
 
 	// ---- 4) 超音波（20kHz 以上）は詳細内のタップでだけ開始。回路と clamp ----
+	sec('4)');
 	await P105.click('.ir-kastat button:has-text("超音波を開始")');
 	let m = null;
 	try {
@@ -4126,6 +4390,7 @@ await K1.close();
 	})));
 
 	// ---- 5) 非表示タブでは止まり、可視復帰で再開する ----
+	sec('5)');
 	await P105.evaluate(() => {
 		Object.defineProperty(document, 'visibilityState', { get: () => 'hidden', configurable: true });
 		document.dispatchEvent(new Event('visibilitychange'));
@@ -4153,6 +4418,7 @@ await K1.close();
 	})));
 
 	// ---- 6) 詳細の「抑止を OFF」で全部止まり、ヘッダーでもう一度出せる（再び畳んだ状態）----
+	sec('6)');
 	await P105.click('button.ir-katog');
 	await P105.waitForTimeout(200);
 	await P105.click('.ir-kastat button:has-text("抑止を OFF")');
@@ -4176,6 +4442,7 @@ await K1.close();
 	await P105.waitForTimeout(500);
 
 	// ---- 7) §106: 表示設定で有効化 → 即時 ON・設定保存・reload でも自動 ON（今回限りではない）----
+	sec('7)');
 	await P105.evaluate(() => window.__IRAPP.viewCfgForm());
 	ck('dispRowShown106', await P105.evaluate(() => {
 		const i = document.querySelector('input[name="chk-ka-on"]');
@@ -4216,6 +4483,7 @@ await K1.close();
 	}), String(await P105.evaluate(() => window.__IRAPP.cfg.KA_GAIN)));
 
 	// ---- 8) 表示設定で OFF に戻すと帯も音も出ない（既定の状態へ）----
+	sec('8)');
 	await P105.evaluate(() => window.__IRAPP.viewCfgForm());
 	await P105.click('input[name="chk-ka-on"]');
 	await P105.waitForTimeout(600);

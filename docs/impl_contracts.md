@@ -585,3 +585,17 @@ TMWS_MAX_WS / TMWS_WS_STALE_MS / TMWS_MAX_CONN（従来どおり・§108 の接�
   **サーバーを 16 KiB 上限のまま動かしている古いデプロイでも §117 の pacing はそのまま動く**（実測）。
 - HTTP 静的配信の毎リクエストログ（`at parseFirstRow:`、`ファイルです Stats{…}` など）は `D()` 側へ降格した。
   `L()`（警告・エラー）は常時出力のまま。
+
+## 総当たりスイート img-spec の運用（v2.77 §118）
+
+- `browserTest/tests/img-spec.mjs` は節ごとに `SECTION <label>` を出力し、最後に
+  `SPEC OK` / `SPEC CHECKS <到達検査数> FAILED <失敗数>` / `PARTIAL-FAILS:` を出す。
+  結果を見るときは `SPEC OK` の有無と `FAILED 0` を基準にする。
+  基準は chromium 実行とする（firefox は v2.77 時点で §48 と v2.45 節に未達項があり、仕様 §118 既知に記録）。
+- トップレベルの `await` が落ちると `uncaughtException` ハンドラが
+  「停止した節名 + 直近 6 ページのテキスト状態（URL・`ir-nm` の個数と可視矩形・ボタン一覧・
+  `activeCtx()` の rid/authed/mode）」を `DUMP[…]` として出してから `exit(1)` する。
+  新しい検査を追加分で例外を投げやすい箇所（フォーム待ち・参加手順）に入れるときは、
+  `ck(...)` で失敗を記録して **節をまたいで throw しない**こと（§46/§51 の `joinOpen5x` 参照）。
+- 参加フォームが一瞬開かないレースは既知で残る（§118 のガードで節単位に分離し、
+  `DBG51` / `DBG52` に状態を残す）。アプリ側の真因を追う場合はそのダンプを使う。
