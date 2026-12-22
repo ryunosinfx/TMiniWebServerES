@@ -173,7 +173,7 @@ const U = {
 	iefKaluma: fp => {
 		try {
 			const stat = fs.stat(fp);
-			L((stat.isFile() ? 'ファイル' : stat.isDirectory() ? 'ディレクトリ' : '不明') + 'です', stat);
+			D((stat.isFile() ? 'ファイル' : stat.isDirectory() ? 'ディレクトリ' : '不明') + 'です', stat);
 			return true;
 		} catch (e) {
 			L(`error at fs.stat fp:${fp}/e:`, e);
@@ -200,12 +200,12 @@ const U = {
 					compl = true;
 					clearTimeout(tid);
 
-					L(`p:${fp}`);
+					D(`p:${fp}`);
 					if (er) {
 						L(er.code === 'ENOENT' ? 'ファイル・ディレクトリは存在しません。' : er.message);
 						r(false);
 					} else {
-						L((stat.isFile() ? 'ファイル' : stat.isDirectory() ? 'ディレクトリ' : '不明') + 'です', stat);
+						D((stat.isFile() ? 'ファイル' : stat.isDirectory() ? 'ディレクトリ' : '不明') + 'です', stat);
 						r(true);
 					}
 				});

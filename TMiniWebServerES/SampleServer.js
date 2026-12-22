@@ -76,7 +76,8 @@ const Chat = {
 	},
 	chat: (roomId, userId, msg) => {
 		const uL = Chat.getRoomUserList(roomId);
-		D('chat userList:', [uL, userId, msg]);
+		// §117: 毎フレーム 15 KB の msg をダンプせず、長さと宛先数だけ残す（D は既定 OFF）
+		D('chat room:', roomId, 'user:', userId, 'msgLen:', (msg || '').length, 'peers:', uL.length);
 		if (!Chat.isInTheRoom(roomId, userId)) return;
 		Chat.filterUserList(uL);
 		Chat.sendForRoom(uL, msg, userId);
@@ -141,7 +142,8 @@ TMWS.withWS('/ws/chat/<roomId>', async (ws, u8a, routeArgs) => {
 			rId = routeArgs ? routeArgs.roomId : null,
 			[d, mt] = await ws.receive(u8a);
 		ps.roomId = rId;
-		D(`${LH}received: ${d}/${mt}`);
+		// §117: ペイロード本体ではなく長さだけ出す（1 フレーム 15 KB を毎フレーム書かない）
+		D(`${LH}received: len=${d ? d.length : 0}/${mt}`);
 		if (!rId) return await ws.send({ msg: LH + 'ROOM NOT FOUND!!!' });
 		if (!d && !isFirst) return await ws.send({ msg: LH + 'DATA NOT FOUND!!!' });
 		try {

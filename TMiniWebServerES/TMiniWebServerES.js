@@ -26,7 +26,9 @@ const U = TMiniWebServerUtil,
 	WS_STALE_MS = Number(process.env.TMWS_WS_STALE_MS) || 60000,
 	// WebSocket の受信 1 メッセージ上限（細分化メッセージの断片合計・ペイロード byte 数）。
 	// Kaluma 実機のメモリ事情を確認したら、この定数だけを調整すること。
-	MAX_MSG_SIZE = Number(process.env.TMWS_MAX_MSG_SIZE ?? 16 * 1024), // §109: 環境変数で上げられる（既定は従来の 16 KiB。超过は close(1009)）
+	// §109: 環境変数で上書き可。v2.76 §117 で既定 16 KiB → 64 KiB（クライアント側の 1 フレーム上限は
+	// p2p_file.MAX_FRAME=15000 と IR.WS_MAX_BYTES=15360 なので、そちらが実質の制限のまま余裕を持たせる）。
+	MAX_MSG_SIZE = Number(process.env.TMWS_MAX_MSG_SIZE ?? 64 * 1024), // §109: 環境変数で上書きされる（超過は close(1009)）
 	EXPIRE_DURATION = 6 * 60 * 60 * 1000,
 	TMP_ARR = [],
 	ROUT_HEADERS = [],
@@ -210,9 +212,9 @@ export class TMiniWebServerES {
 						L('drain event:', evt);
 						c.onDrain();
 					});
-					L(`writableLength:${s.writableLength} writableNeedDrain:${s.writableNeedDrain}`);
+					D(`writableLength:${s.writableLength} writableNeedDrain:${s.writableNeedDrain}`);
 
-					L(`at serverProc:connected by ${s.remoteAddress ? s.remoteAddress : EMPTY}`);
+					D(`at serverProc:connected by ${s.remoteAddress ? s.remoteAddress : EMPTY}`);
 				} catch (ex) {
 					L(`[ERROR]at serverProc:process request failed.`, ex);
 				}
@@ -373,18 +375,18 @@ const TWL = {
 		// #2 修正: params を常に初期化（未初期化だとクエリ付き URL で TypeError→500 になっていた）
 		const p = { params: {} };
 		try {
-			L(`at parseFirstRow: line:${line}`, lastCalledRouteFunc);
+			D(`at parseFirstRow: line:${line}`, lastCalledRouteFunc);
 			const elms = line.split(' ');
-			L(`at parseFirstRow: A elements:${elms}`);
+			D(`at parseFirstRow: A elements:${elms}`);
 			if (elms.length === 3) {
-				L(`at parseFirstRow: 3 elements:${elms}`);
+				D(`at parseFirstRow: 3 elements:${elms}`);
 				p.method = elms[0].toUpperCase();
 				p.url = elms[1];
 				p._http_ver = elms[2].toUpperCase();
 				const up = p.url.split('?');
 				p.reqPath = decodeURIComponent(up.shift());
 				const qs = up.length > 0 ? up.join('?') : EMPTY;
-				L(`at parseFirstRow: querystring:${qs}`);
+				D(`at parseFirstRow: querystring:${qs}`);
 				if (qs) {
 					p.querystring = qs;
 					const kvs = qs.split('&');
@@ -406,7 +408,7 @@ const TWL = {
 		}
 	},
 	parseHeader: async lines => {
-		L(`at parseHeader: lines:${lines.length}`);
+		D(`at parseHeader: lines:${lines.length}`);
 		const h = {};
 		for (const l of lines) {
 			const elms = l.trim().split(':'),
@@ -430,7 +432,7 @@ const TWL = {
 	) => {
 		D('[in] at writeResponseFromFile');
 		try {
-			L(`at writeResponseFromFile filePhysPath:${filePhysPath}`);
+			D(`at writeResponseFromFile filePhysPath:${filePhysPath}`);
 			if (!(await U.isExistFile(filePhysPath))) return await TWL.writeErrorResponse(s, HttpStatusCode.NOT_FOUND);
 			if (contentType === null) contentType = U.getMineTypeFromExt(filePhysPath);
 			let len = U.getFileSize(filePhysPath);
@@ -668,7 +670,7 @@ class TMiniWebClient {
 					L(`at routingHttp:field not found [${reqPath}]`);
 					await TWL.writeErrorResponse(s, HttpStatusCode.NOT_FOUND);
 				} else {
-					L(`at routingHttp:file found [${mimeType}, ${filePath}]`);
+					D(`at routingHttp:file found [${mimeType}, ${filePath}]`);
 					await TWL.writeResponseFromFile(s, filePath, mimeType);
 				}
 			} else await TWL.writeBadRequest(s);

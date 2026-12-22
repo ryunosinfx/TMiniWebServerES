@@ -204,8 +204,8 @@ I18N.onChange = fn                   // 言語切替時の再描画回调
 ### ir_const.js
 ```
 export const CFG = { GRID_COLS:4, GRID_ROWS:8, THUMB_PX:96, SHEET_FMT:'image/jpeg', SHEET_Q:0.72,
-  CHUNK_RAW:8192, CHUNK_GAP_MS:100, IN_TRANSFERS:1, OUT_TRANSFERS:2, REQ_TIMEOUT:8000, STALL_MS:10000, BUSY_WAIT_MS:60000,
-  MAX_RETRY:2, THUMB_PASS_MS:6, Q_SOFT_MS:2500, PEER_HB_MS:20000, PEER_TTL_MS:150000, SHEET_BCAST_MIN_MS:30000, SHEET_JITTER_MS:10000, TRASH_KEEP_DAYS:30, ZIP_CHUNK_MB:10,
+  CHUNK_RAW:10240, CHUNK_GAP_MS:20, IN_TRANSFERS:1, OUT_TRANSFERS:2, REQ_TIMEOUT:8000, STALL_MS:10000,0, BUSY_WAIT_MS:60000,
+  MAX_RETRY:2, BUSY_WAIT_MS:60000, THUMB_PASS_MS:6, Q_SOFT_MS:2500, PEER_HB_MS:20000, PEER_TTL_MS:150000, SHEET_BCAST_MIN_MS:30000, SHEET_JITTER_MS:10000, TRASH_KEEP_DAYS:30, ZIP_CHUNK_MB:10,
   CAL_WINDOW_PAGES:3, MAX_IMG_BYTES:2*1024*1024, HASH_ROUNDS:10, PW_BITS:512, CAL_VIEW:'month',
   QR_SIZE_PX:256, QR_CORRECT_LEVEL:'H', QR_VERIFY_RETRY:8 }
 export const IR = { W:'W', O:'O', C:'C', J:'J', B:'B', M:'M', S:'S', T:'T', Q:'Q', H:'H', A:'A', G:'G', X:'X' }
@@ -571,3 +571,17 @@ verifyQr(text, level='H', scale=4) -> Promise<{ok, decoded, modules}>   // jsQR 
   仕様 §4 の `ridB64U` 表記との差は仕様 §114 に注記済み。`--rid` 単独では認証不可）。
 - サーバーモード参加の可否は既存メンバーの採決（`room.srvOn`）で決まる。ノード側の既定は
   `--srv-on on`（部屋の `C` で知るまで暫定）。採決者 0 名のときは `--allow-empty`（既定 on）で単独認証。
+
+## リレー側の起動時設定（v2.76 §117）
+
+```
+TMWS_LOG=on            Utils.js の STATE.d を true にして D() を復活させる（既定は OFF。
+                       1 フレームに複数回のログ＝中継スループットのおよそ 35〜40% を使っていた）
+TMWS_MAX_MSG_SIZE=…    WebSocket の受信 1 メッセージ上限（既定 64*1024。超過は close(1009)）
+TMWS_MAX_WS / TMWS_WS_STALE_MS / TMWS_MAX_CONN（従来どおり・§108 の接続整理）
+```
+- クライアント側の送出上限は `IR.WS_MAX_BYTES`(15360) と `p2p_file.MAX_FRAME`(15000) のまま。
+  chunk 素 10240 バイトならアプリフレーム約 13.7 KB・信封込みで約 13.8 KB なので、
+  **サーバーを 16 KiB 上限のまま動かしている古いデプロイでも §117 の pacing はそのまま動く**（実測）。
+- HTTP 静的配信の毎リクエストログ（`at parseFirstRow:`、`ファイルです Stats{…}` など）は `D()` 側へ降格した。
+  `L()`（警告・エラー）は常時出力のまま。

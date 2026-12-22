@@ -16,8 +16,12 @@ export const CFG = {
 	THUMB_OPTS: [32, 64, 96, 128], // 表示サイズ選択肢（画面上部/下部ピッカー）
 	SHEET_FMT: 'image/jpeg',
 	SHEET_Q: 0.72,
-	CHUNK_RAW: 8192,
-	CHUNK_GAP_MS: 100,
+	// v2.76 §117: 実測で 1 MB の転送時間の 95% 以上が「1 フレーム待つ間隔」だった
+	// （8192 素 / 100ms で 1 MB ≒ 13 秒）。素 10240 バイトは base64url で 13654 文字、
+	// フレーム全体で約 13.7 KB なので p2p_file の MAX_FRAME(15000)・IR.WS_MAX_BYTES(15360)・
+	// サーバーの TMWS_MAX_MSG_SIZE（既定 64 KiB に引き上げ）のすべてに収まる。
+	CHUNK_RAW: 10240,
+	CHUNK_GAP_MS: 20, // 弱中継／弱端末への詰め込みを防ぐ最小の間隔（0 にしない）
 	IN_TRANSFERS: 1,
 	OUT_TRANSFERS: 2,
 	REQ_TIMEOUT: 8000,
@@ -76,7 +80,7 @@ export const CFG = {
 // フレーム種別（仕様 §8.2 表と一致）
 export const IR = {
 	APP_NAME: 'ImageRoom', // v2.27 §54: ヘルプ表示（アプリ名・バージョンは spec ステータスと同期して更新）
-	APP_VER: '2.75', // spec ステータス行と同期（§113）
+	APP_VER: '2.76', // spec ステータス行と同期（§113）
 	// v2.68 §109: サーバーは 1 フレーム 16 KiB 超過で close(1009) する（RFC 6455 §7.4.1）。
 	// 送出前にこの上限を見る（下の安全値を超えたら送らずに診断する）。TG などの一括配信は
 	// ページ化してこの値に収める

@@ -95,8 +95,8 @@ try {
 	ck('post10Size', metaA.l >= LIMIT * 0.85 && metaA.l <= LIMIT, JSON.stringify(metaA));
 
 	await B.waitForFunction(() => window.__IRAPP.activeCtx().collection.roomItems().some(x => !x.mine), null, { timeout: 30000 });
-	// §83 転送時間予算: chunk 数×(送出間隔+マージン)+握手余裕（A 送信側 ~100ms/chunk + リレー中継）
-	const budget = 30000 + Math.ceil(Math.max(metaA.s, metaA.l) / 8192) * 300; // ≒ 1250×0.3s = 375s 上限（実測は 150s 級）
+	// §83 転送時間予算: chunk 数×(送出間隔+マージン)+握手余裕（§117 で chunk 10240・間隔 20ms）（A 送信側 ~100ms/chunk + リレー中継）
+	const budget = 30000 + Math.ceil(Math.max(metaA.s, metaA.l) / 10240) * 300; // ≒ 1000×0.3s = 300s（余裕を持たせている） 上限（実測は 150s 級）
 	const t1 = Date.now();
 	await B.click('.ir-thumb');
 	const got = await B.waitForFunction(h => {
@@ -108,7 +108,10 @@ try {
 		const ab = await c.collection.store.get(h);
 		return { has: !!(ab && ab.byteLength), bytes: ab ? ab.byteLength : 0 };
 	}, metaA.h)).catch(() => null);
-	console.log('transfer seconds:', ((Date.now() - t1) / 1000).toFixed(1));
+	const tSec = (Date.now() - t1) / 1000;
+	console.log('transfer seconds:', tSec.toFixed(1));
+	// §117: 10 MB を 90 秒以内（間隔 100ms の旧 pacing なら 100 秒超になる）
+	ck('recv10Fast', tSec < 90, tSec.toFixed(1) + 's');
 	ck('recv10Viewer', !!got, got ? JSON.stringify(got) : 'viewer 未達');
 	ck('recv10Bytes', !!got && got.bytes === metaA.l, got ? got.bytes + ' vs ' + metaA.l : '');
 	const held = await B.evaluate(async h => {

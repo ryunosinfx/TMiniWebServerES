@@ -1970,7 +1970,9 @@ await A.waitForFunction(() => { const c = window.__IRAPP.activeCtx(); return !c.
 	const bigMs = Date.now() - t0;
 	console.log('bigFetchMs:', bigMs);
 	ck('bigFetchOk', true);
-	ck('bigFetchProportional', bigMs > 18000); // 旧固定上限（18s）超えの実転送で成功 = 比例化が効いている
+	// §117: 送出間隔 100→20ms・chunk 8192→10240 で 2.36 MB は 5〜10 秒台に縮んだ。
+	// 下bound は「本当に多重転送で取った」Proof、上bound は pacing 退行の検出（旧 pacing なら 30 秒超）。
+	ck('bigFetchProportional', bigMs > 2500 && bigMs < 20000); // 旧固定上限（18s）超えの実転送で成功 = 比例化が効いている
 	await T2.click('.ir-mclose');
 	await T1.close();
 	await T2.close();

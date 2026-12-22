@@ -193,6 +193,21 @@ import { HttpStatusCode } from './TMiniWebServerUtil.js';
 new TMiniWebServerES(8080, '0.0.0.0', './wwwroot').start();
 ```
 
+### ImageRoom を動かすサーバーの起動時設定（v2.76 §117）
+
+既定ではデバッグログ（1 リクエスト・1 フレームで複数行出る種類のもの）は出力しません。
+切り分けのために出したいときだけ `TMWS_LOG=on` を付けます。
+
+```sh
+cd TMiniWebServerES
+TMWS_LOG=on node ./SampleServer.js start                # デバッグログを復活（中継が約 35% 遅くなります）
+TMWS_MAX_MSG_SIZE=131072 node ./SampleServer.js start   # 受信 1 メッセージ上限（既定 64 KiB）
+```
+
+- 画像 1 枚（1 MB 級）の P2P 取得は、ローカルネットワーク内の Node 実測で約 2.4 秒です（`node tools/wsbench.mjs`）。
+- クライアント側は 1 フレーム 15 KB 未満を守ったままなので、`TMWS_MAX_MSG_SIZE` を 16 KiB の旧値に
+  固定したデプロイでもそのまま動きます。
+
 ## スタティックファイルのサービング
 
 TMiniWebServerES のコンストラクターで`wwwroot`の指定が可能です。

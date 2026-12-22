@@ -11,8 +11,8 @@ import { Y, H, B, isFn, isStr, isArr, cb, w, err, ef, T, F, N, E, gBl, now } fro
 
 // 既定値（ir_const CFG と同値。modules/* は imgroom/* を import できないため局所定義。cfg で注入可）
 const DEF_CFG = {
-	CHUNK_RAW: 8192,
-	CHUNK_GAP_MS: 100,
+	CHUNK_RAW: 10240, // §117: CFG と同期（フレーム約 13.7 KB・MAX_FRAME 15000 内）
+	CHUNK_GAP_MS: 20, // §117: 1 MB ≒ 102 フレーム。間隔 100ms なら 10 秒がそのまま転送時間だった
 	IN_TRANSFERS: 1,
 	OUT_TRANSFERS: 2,
 	REQ_TIMEOUT: 8000,
@@ -23,7 +23,7 @@ const DEF_CFG = {
 	Q_FLOOD: 1, // v2.69 §110: 既知の保持者が全員応答しなかったとき、部屋全体へ「誰か持ってない？」と聞く
 	Q_FLOOD_JITTER: 1400, // 総当り応答の同時到着をばらす上限 ms
 };
-// §8.4: msg ≒ 11.1KB（r = ceil(8192*4/3) = 10923）。生成・送信前に照合、超過フレームは送出禁止
+// §8.4: msg ≒ 13.7KB（r = ceil(10240*4/3) = 13654・§117 で素 8192→10240）。生成・送信前に照合、超過フレームは送出禁止
 const MAX_FRAME = 15000;
 const CHUNK_RE = /^~([\w-]{20,})\.(\d+)\.(\d+)\.([\w-]*)$/; // `~h.i.c.r`
 

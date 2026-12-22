@@ -8,7 +8,7 @@ const ROOM = 'TR' + Date.now().toString(36).slice(-4).toUpperCase(),
 const { name, browser } = await launchEngine();
 const errors = [];
 const checks = {};
-const EXPECT = 8; // 下の ck 総数（8 件目: busy 再試行で得た本体が正しいサイズ）
+const EXPECT = 9; // 下の ck 総数（9 件目: §117 の pacing で落ち着いてからの取得が速いこと）
 const ck = (k, v, m) => {
 	checks[k] = !!v;
 	if (!checks[k]) console.log('CHECKFAIL ' + k + (m !== undefined ? ' :: ' + (typeof m === 'string' ? m : JSON.stringify(m)) : ''));
@@ -185,6 +185,8 @@ ck('tp116ExchangeOk', both.every(x => typeof x === 'number' && x > 0), JSON.stri
 const again = await clickThumb(C, hBig1);
 console.log('C CLICK AFTER', JSON.stringify(again));
 ck('tp116AfterSettleOk', again.ok === 1 && again.bytes > 0, JSON.stringify(again));
+// §117: 送出間隔 20ms・chunk 10240 で、1.1 MB の単独取得は数秒で終わる（旧 pacing なら 15 秒前後）
+ck('tp116AfterSettleFast', again.ok === 1 && again.ms < 8000, JSON.stringify(again));
 ck('tp116NoPageErrors', errors.length === 0, errors.slice(0, 3).join(' | '));
 console.log('TIMINGS', JSON.stringify({ idleMs: base0.ms, busyMs: cClick.ms, afterMs: again.ms, sizes }));
 await browser.close();
