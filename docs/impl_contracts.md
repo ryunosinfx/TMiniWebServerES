@@ -616,3 +616,17 @@ TMWS_MAX_WS / TMWS_WS_STALE_MS / TMWS_MAX_CONN（従来どおり・§108 の接�
 - 節番号 tallies は末尾に増やす（v2.79 で I・J）。モードの選び分け図は `#secJ-cards` の `.fnode` 4 枚と
   `verify-landing.mjs` の `secJ` 検査で結合している。カードの文言はアプリのモード表示
   （`mode.normal.fetch` / `mode.normal.keep` / `mode.sync` / `hdr.mode.server`）と揃える。
+
+## 一覧の再構築方針（v2.80 §121）
+
+- `CalView.fill` は節内行窓のスライドでは**全消ししない**。展開状態を `_rng` に持ち、
+  行幾何・項目配列・件数が同じで全ノードが `isConnected` のあいだは `_fillDiff`（差分のみ）で
+  項目ノードを保つ。条件を崩した時だけ `Vw.rc(host)` からの全再構築へ戻る。
+- 「+N 件」ボタン（`.cal-more`）は再利用し、`_exp` はクリック時に現在の表示数から計算する。
+  表示数の差分だけ `textContent` を更新する。
+- 行 spacer（`.cal-rsp`）は既存ノードの `style.height` だけ更新する（`_rsp` は必要なときだけ挿入）。
+- `RoomCal.winPass` の実体化（±`WIN_PAD_PX`）と解除（±`THUMB_REL_PX`、既定 1400）は非対称。
+  二つの余白の間の項目は何もしない（見えている `<img>` を捨てない）。
+- スクロール時の DOM 作り直しは `browserTest/tests/img-flick121.mjs` が検査する
+  （`liveStable` / `noWinPassImgRelease` / `noItemNodeChurn` / `spacerChurnBounded` / `noMoreBtnChurn`）。
+  窓機構を変えるときはこの検査の閾値も一緒に見直すこと。

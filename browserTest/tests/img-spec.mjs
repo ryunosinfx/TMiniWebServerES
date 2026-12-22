@@ -3846,10 +3846,16 @@ sec('v2.43');
 			outB = 0,
 			inImg = 0,
 			outImg = 0;
-		const first = document.querySelector('.ir-thumb');
+		const rel = Math.max(96, Math.min(c.cal.cfg.THUMB_REL_PX || 1400, Math.max(1200, 2 * window.innerHeight))), // v2.80 §121
+			first = document.querySelector('.ir-thumb');
+		let inRel = 0,
+			outRelImg = 0;
 		for (const t of document.querySelectorAll('.ir-thumb')) {
 			const r = t.getBoundingClientRect(),
-				inb = r.bottom > vt - 96 && r.top < vb + 96;
+				inb = r.bottom > vt - 96 && r.top < vb + 96,
+				inrel = r.bottom > vt - rel && r.top < vb + rel;
+			if (inrel) inRel++;
+			else if (t.querySelector('img')) outRelImg++; // §121: 解除帯の外は <img> を持っていてはいけない
 			if (inb) {
 				inB++;
 				if (t.querySelector('img')) inImg++;
@@ -3863,11 +3869,19 @@ sec('v2.43');
 			imgs: document.querySelectorAll('.ir-thumb img').length,
 			tg: document.querySelectorAll('.ir-tgline').length,
 			wanted: c.cal.wanted.size,
+			rel,
+			inRel,
+			outRelImg,
 			inB,
 			outB,
 			inImg,
 			outImg,
 			firstImg: !!(first && first.querySelector('img')),
+			firstIn: (() => {
+				if (!first) return false;
+				const q = first.getBoundingClientRect();
+				return q.bottom > vt - 96 && q.top < vb + 96;
+			})(),
 			firstH: first && first.dataset.h10,
 		};
 	});
@@ -3876,19 +3890,27 @@ sec('v2.43');
 	await A100.waitForTimeout(1000);
 	const b0 = await band100();
 	ck('bandSplit100', b0.thumbs >= 40 && b0.outB > 0 && b0.inB > 0, b0); // 前提: 展開済みスロットが帯内外に分かれている（窓化 OFF で全スロット在DOM）
-	ck('bandImgOnly100', b0.outImg === 0 && b0.imgs === b0.inImg && b0.wanted === b0.imgs, b0); // ① 画面外スロットに <img>/objectURL を残さない
+	ck('bandImgOnly100', b0.outRelImg === 0 && b0.wanted <= b0.imgs, b0); // ① 解除帯の外は <img> なし（v2.80 §121 で保持域が widened）に <img>/objectURL を残さない
 	await A100.evaluate(() => window.scrollTo({ top: window.scrollY + 430, behavior: 'instant' })); // ② 帯を動かす
 	await A100.waitForTimeout(1200);
 	const b1 = await band100();
-	ck('bandShift100', b1.outImg === 0 && b1.imgs === b1.inImg && !b1.firstImg, b1); // 先頭は帯外 → <img> は解消される
+	ck('bandShift100', b1.outRelImg === 0 && b1.firstIn === false && b1.firstImg === true, b1); // §121: 生成帯の外でも解除帯の内なら <img> を保持する（チラつき抑止の本体）
 	await top100(); // ③ 戻れば再実体化（スクロール往復で破綻しない）
 	await A100.waitForTimeout(1200);
 	const b2 = await band100();
-	ck('bandBack100', b2.firstImg && b2.outImg === 0 && b2.imgs === b2.inImg, b2);
+	ck('bandBack100', b2.firstImg && b2.outRelImg === 0 && b2.inImg > 0 && b2.firstIn === true, b2); // 戻れば生成帯の内＝実体化を保つ
 	await A100.evaluate(() => window.__IRAPP.activeCtx().cal.setBadge(true)); // ④ タグバッジも実体化対象のみ
 	await A100.waitForTimeout(1400);
 	const b3 = await band100();
-	ck('badgeBand100', b3.outImg === 0 && b3.tg > 0 && b3.tg === b3.imgs, b3);
+	ck('badgeBand100', b3.outRelImg === 0 && b3.tg > 0, b3); // バッジも生成帯で作り、解除帯の外では消える（タグ無し項目があるので tg<=imgs）
+	{ // v2.80 §121: 解除帯（既定 ±1400 px）の外までスクロールすれば <img> は解消される（メモリ境界は維持）
+		await A100.evaluate(() => window.scrollTo({ top: window.scrollY + 4200, behavior: 'instant' }));
+		await A100.waitForTimeout(1500);
+		const b4 = await band100();
+		ck('bandFarRelease121', b4.outRelImg === 0 && b4.rel >= 1200, b4);
+		await top100();
+		await A100.waitForTimeout(900);
+	}
 	// ---- v2.60 §101: 節内のスロット窓化（帯外の行は spacer で代替。節高さ・スクロール距離・項目位置は不变）----
 	sec('v2.60');
 	await setVirt(true);

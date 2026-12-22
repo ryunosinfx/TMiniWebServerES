@@ -57,6 +57,7 @@ export class CalView {
 		this.virtR = opt.virtRows !== false; // v2.60 §101: 節内スロット窓化（list モードでは使わない）
 		this._hosts = new Map(); // v2.60 §101: ユニット鍵 -> 項目ホスト（rewindow の詰め直し先）
 		this._win = new Map(); // ユニット鍵 -> {lo, hi, per, rowH}（描画している行窓）
+		this._rng = new Map(); // v2.80 §121: ユニット錬 -> 直前に host に展開した項目範囲とノード（窓スライドの差分適用用）
 		this._geoC = null; // 行幾何キャッシュ {wpx, ch, per, rowH}
 		this.vl = null;
 		this.box = null;
@@ -434,30 +435,149 @@ export class CalView {
 		// 項目ホストへの renderItem 展開（cap 超過分は「+N 件」ボタンで cap×4 ずつ取り込み）
 		if (this.dead || !s || !s.v.length) return;
 		const shown = this.cap ? Math.min(s.v.length, this._exp.get(k) || this.cap) : s.v.length;
+		const w = this._win.get(k); // v2.60 §101: 可視行窓の外は行 spacer で高さを代替する（節高さ・スクロール位置を保つ）
+		const prev = this._rng.get(k);
+		// v2.80 §121: 窓が滑っただけのケースは既存ノードを生かす。全消し→再構築は、スクロールの
+		// たびにすでに写っている <img> まで作り直しになる（実測: 12 秒のスクロールで項目 955 個を
+		// 削除→再生成）＝スマホでのチラつきの本体。幾何・件数・配列が変わった時だけ全再構築する。
+		if (prev && this._rngUsable(prev, host, s, shown, w)) return this._fillDiff(host, s, k, prev, shown, w);
 		Vw.rc(host);
-		const w = this._win.get(k); // v2.60 §101: 可視行窓の外は行 spacer で高さを代替する（節高さ・スクロール距離は不变）
+		const nodes = new Map();
+		let top = null,
+			bot = null;
 		if (w) {
 			const rows = Math.ceil(shown / w.per),
 				lo = Math.max(0, Math.min(rows, w.lo)),
 				a = Math.min(shown, lo * w.per),
 				b = Math.max(a, Math.min(shown, (w.hi + 1) * w.per));
-			if (lo > 0) Vw.add(host, 'div', { class: 'cal-rsp' }, { height: `${lo * w.rowH}px` });
-			for (let i = a; i < b; i++) this.rit(host, s.v[i]);
-			if (b < shown) Vw.add(host, 'div', { class: 'cal-rsp' }, { height: `${Math.ceil((shown - b) / w.per) * w.rowH}px` });
-		} else for (let i = 0; i < shown; i++) this.rit(host, s.v[i]);
-		if (s.v.length > shown) {
-			// セクションは内側スクロールを持つため sticky bottom で可視域下端に常時表示
-			// v2.49 §89: 見た目は CSS .cal-more（明るい角丸ボタン）へ移設
-			const btn = Vw.add(host, 'button', { class: 'cal-more', text: this.moreTxt(s.v.length - shown) });
-			Vw.click(btn, () => {
-				this._exp.set(k, shown + Math.max(this.cap, 4) * 4);
-				if (this.vl) this.vl.refresh(true); // v2.33 §60: 可変高さで枠の高さも再計算（窓内再作成）
-				else {
-					Vw.rc(host);
-					this.fill(host, s, k);
+			if (lo > 0) top = Vw.add(host, 'div', { class: 'cal-rsp' }, { height: `${lo * w.rowH}px` });
+			for (let i = a; i < b; i++) {
+				const el = this._mk(s.v[i]);
+				if (el) {
+					host.appendChild(el);
+					nodes.set(i, el);
 				}
-				if (this.oE) this.oE(k);
-			});
+			}
+			if (b < shown) bot = Vw.add(host, 'div', { class: 'cal-rsp' }, { height: `${Math.ceil((shown - b) / w.per) * w.rowH}px` });
+			this._rng.set(k, { a, b, per: w.per, rowH: w.rowH, shown, len: s.v.length, arr: s.v, nodes, top, bot, more: null });
+		} else {
+			for (let i = 0; i < shown; i++) {
+				const el = this._mk(s.v[i]);
+				if (el) {
+					host.appendChild(el);
+					nodes.set(i, el);
+				}
+			}
+			this._rng.set(k, { a: 0, b: shown, per: 0, rowH: 0, shown, len: s.v.length, arr: s.v, nodes, top: null, bot: null, more: null });
+		}
+		this._moreBtn(host, s, k, shown, null);
+	}
+	_rngUsable(prev, host, s, shown, w) {
+		// 窓のスライドだけなら差分適用できる。幾何・件数・配列が変わった場合と、
+		// ノードが外部で消された場合（VirtList の refresh 等）は全再構築へ戻る。
+		if (!w || !prev.arr || prev.arr !== s.v || prev.len !== s.v.length || prev.shown !== shown) return false;
+		if (prev.per !== w.per || prev.rowH !== w.rowH) return false;
+		if (!host.isConnected) return false;
+		for (const el of prev.nodes.values())
+			if (!el.isConnected) return false;
+		for (const el of [prev.top, prev.bot, prev.more])
+			if (el && !el.isConnected) return false;
+		return true;
+	}
+	_fillDiff(host, s, k, prev, shown, w) {
+		const rows = Math.ceil(shown / w.per),
+			lo = Math.max(0, Math.min(rows, w.lo)),
+			a = Math.min(shown, lo * w.per),
+			b = Math.max(a, Math.min(shown, (w.hi + 1) * w.per)),
+			nd = prev.nodes;
+		if (a !== prev.a || b !== prev.b) {
+			for (const [i, el] of [...nd])
+				if (i < a || i >= b) {
+					Vw.rm(el);
+					nd.delete(i);
+				}
+			let kmin = Infinity;
+			for (const i of nd.keys())
+				if (i < kmin) kmin = i;
+			const first = kmin === Infinity ? null : nd.get(kmin),
+				refBot = prev.bot && prev.bot.isConnected ? prev.bot : (prev.more && prev.more.isConnected ? prev.more : null);
+			// 既存ブロックより上側（先頭方向）へ戻る分
+			for (let i = a; i < b && i < kmin; i++) {
+				const el = this._mk(s.v[i]);
+				if (el) {
+					host.insertBefore(el, first || refBot);
+					nd.set(i, el);
+				}
+			}
+			// 既存ブロックの下側（下端方向）へ進む分
+			for (let i = Math.max(a, kmin); i < b; i++) {
+				if (nd.has(i)) continue;
+				const el = this._mk(s.v[i]);
+				if (el) {
+					host.insertBefore(el, refBot);
+					nd.set(i, el);
+				}
+			}
+			// spacer は作り直さず高さだけ直す（用が済んだら除去）
+			const hTop = lo > 0 ? `${lo * w.rowH}px` : '';
+			if (hTop) {
+				if (prev.top && prev.top.isConnected) prev.top.style.height = hTop;
+				else {
+					let rf = null;
+					for (let i = a; i < b; i++)
+						if (nd.has(i)) {
+							rf = nd.get(i);
+							break;
+						}
+					prev.top = this._rsp(host, rf, hTop);
+				}
+			} else if (prev.top && prev.top.isConnected) {
+				Vw.rm(prev.top);
+				prev.top = null;
+			}
+			const hBot = b < shown ? `${Math.ceil((shown - b) / w.per) * w.rowH}px` : '';
+			if (hBot) {
+				if (prev.bot && prev.bot.isConnected) prev.bot.style.height = hBot;
+				else prev.bot = this._rsp(host, prev.more && prev.more.isConnected ? prev.more : null, hBot);
+			} else if (prev.bot && prev.bot.isConnected) {
+				Vw.rm(prev.bot);
+				prev.bot = null;
+			}
+			prev.a = a;
+			prev.b = b;
+		}
+		this._moreBtn(host, s, k, shown, prev.more);
+		this._rng.set(k, prev);
+	}
+	_rsp(host, ref, h) {
+		// 行 spacer を所定位置に置く（高さは style のみ。既存ノードは作り直さない）
+		const el = document.createElement('div');
+		el.className = 'cal-rsp';
+		el.style.height = h;
+		host.insertBefore(el, ref || null);
+		return el;
+	}
+	_moreBtn(host, s, k, shown, btn) {
+		// v2.80 §121: 「+N 件」ボタンは毎回作り直さない（見えている DOM をスクロールのたびに差し替えない）。
+		// 表示数はクリック時にその場での計算するので、ボタンを再利用しても取りこぼさない。
+		if (s.v.length > shown) {
+			if (btn && btn.isConnected) btn.textContent = this.moreTxt(s.v.length - shown);
+			else {
+				btn = Vw.add(host, 'button', { class: 'cal-more', text: this.moreTxt(s.v.length - shown) });
+				Vw.click(btn, () => {
+					const cur = this.cap ? Math.min(s.v.length, this._exp.get(k) || this.cap) : s.v.length;
+					this._exp.set(k, cur + Math.max(this.cap, 4) * 4);
+					if (this.vl) this.vl.refresh(true); // v2.33 §60: 可変高さで枠の高さも再計算（窓内再作成）
+					else this.fill(host, s, k); // v2.80 §121: 全消しではなく差分で展開する
+					if (this.oE) this.oE(k);
+				});
+			}
+			const rg = this._rng.get(k);
+			if (rg) rg.more = btn;
+		} else if (btn && btn.isConnected) {
+			Vw.rm(btn);
+			const rg = this._rng.get(k);
+			if (rg) rg.more = null;
 		}
 	}
 	_rowGeo(host) {
@@ -530,14 +650,19 @@ export class CalView {
 			this.fill(host, s, k);
 		}
 	}
-	rit(p, it) {
-		// 呼び出し側 renderItem の実行（例外は Y.ef でログし当該項目のみスキップ）
+	_mk(it) {
+		// renderItem の実行（例外は Y.ef でログし当該項目のみスキップ）。ノードを返す
 		try {
 			const el = this.rI(it);
-			if (el && el.nodeType) p.appendChild(el);
+			return el && el.nodeType ? el : null;
 		} catch (e) {
 			ef(e, `CalView.renderItem(${it && it.ts})`);
+			return null;
 		}
+	}
+	rit(p, it) {
+		const el = this._mk(it);
+		if (el) p.appendChild(el);
 	}
 }
 

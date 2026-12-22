@@ -25,6 +25,7 @@ const LIST_ROW_H = 96; // list 行高さ（CSS .ir-lrow と一致）
 const LIST_TH_H = 84; // list サムネイル一辺（CSS .ir-lth と一致）
 const USER_PRIO = 10; // ユーザー操作 prio（自動同期=0 より高、§8.6）
 const WIN_PAD_PX = 96; // 窓の先読み/後読み余白（スクロール対策）
+const WIN_REL_PX = 1400; // v2.80 §121: 解除側の余白（生成側より広くして帯端の作り直しを防ぐ）
 const PASS_MS = 80; // 窓再評価のスロットル
 
 export class RoomCalendar {
@@ -360,7 +361,10 @@ export class RoomCalendar {
 			bud = this.cfg.THUMB_PASS_MS || 6;
 		let over = false, // v2.70 §111: 予算超過フラグ
 			late = false; // v2.70 §111: 再試行予約待ちのコマがある
-		const bb = box.getBoundingClientRect(),
+		// v2.80 §121: 解除の余白は生成の余白より広くする（ヒステリシス）。同じ余白だと帯の端に
+		// 居るサムネイルがスクロールのたびに <img> を捨てて作り直しになり、スマホでチラつく。
+		const rel = Math.max(WIN_PAD_PX, Math.min(this.cfg.THUMB_REL_PX || WIN_REL_PX, Math.max(1200, 2 * (window.innerHeight || 0)))),
+			bb = box.getBoundingClientRect(),
 			ih = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0,
 			legacy = ih <= 0, // 寸法が取れない環境（headless 例外）では従来の箱矩形に退避
 			vt = legacy ? bb.top : Math.max(bb.top, 0),
@@ -393,7 +397,7 @@ export class RoomCalendar {
 				}
 				this.buildThumb(tEl);
 				if (Date.now() - t0 > bud) over = true;
-			} else this.releaseThumb(tEl);
+			} else if (r.bottom < t - rel || r.top > b + rel) this.releaseThumb(tEl); // §121: 帯から十分出て初めて解除
 		}
 		if (over) this.schedulePass(16);
 		else if (late) this.schedulePass(2000);
