@@ -122,6 +122,16 @@ footer a { color:var(--acc); }
 				<span>Raspberry Pi Pico W / Node.js サーバー（PC・NAS）</span>
 				<span class="fsub">中継のみ。写真は各端末のブラウザに保存</span>
 			</div>
+<div class="farrow">
+				<span class="fh">ws</span>
+				<span class="fsym">⇄</span>
+				<span>常時参加（自動 DL・画像の配給）</span>
+			</div>
+			<div class="fnode">
+				<b>常駐ノード（サーバーモード）</b>
+				<span>画像を保持して配り続ける端末を 1 台</span>
+				<span class="fsub">ブラウザでも Node.js（画面なし）でも可 → I 節</span>
+			</div>
 			<div class="fnode fold">
 				<b>仲間</b>
 				<span>同じ LAN / Pages 経由で参加</span>
@@ -139,9 +149,10 @@ npm run server        # 0.0.0.0:8080 で静的配信 + WebSocket 中継が起動
 
 	<h2><span class="tally">E</span>仕様とテスト</h2>
 	<table>
-		<tr><th>仕様書</th><td><code>docs/img_room_spec.md</code>（v2.38・追加仕様履歴込み）</td></tr>
+	<p class="note">サーバー（中継）とは別に、<b>画像を配り続ける端末（サーバーモード／Node.js 常駐ノード）</b>の起こし方は <a href="#secI">I 節</a> にあります。</p>
+		<tr><th>仕様書</th><td><code>docs/img_room_spec.md</code>（v2.78・追加仕様履歴込み）</td></tr>
 		<tr><th>実装契約</th><td><code>docs/impl_contracts.md</code>（モジュール別の振る舞い）</td></tr>
-		<tr><th>回帰テスト</th><td>Playwright 11 _suite（部屋/仕様/デモ/退避/性能/縮小/10万枚/モバイル/比率/セキュリティ/バックアップ拡張）が常時 green</td></tr>
+		<tr><th>回帰テスト</th><td>Playwright 30 本（<code>browserTest/tests/</code>、部屋/仕様/デモ/退避/性能/縮小/10万枚/モバイル/比率/セキュリティ/バックアップ拡張）が常時 green</td></tr>
 		<tr><th>ライセンス</th><td>MIT</td></tr>
 	</table>
 
@@ -248,7 +259,23 @@ caddy run --config ImgrmCaddyfile --adapter caddyfile</pre>
 			<li>ブラウザで <code>https://&lt;LAN-IP&gt;:8443/img_room.html</code> を開き、証明書を信頼設定にすれば部屋の作成・ログインができる（C 節・setup.html A2.1）</li>
 		</ol>
 	</div>
-	<footer>ImageRoom v2.38 · アプリは GitHub Pages、データは自宅 LAN。 · <a href="./setup.html">Setup</a> · <a href="./docs/img_room_spec.md">Spec</a></footer>
+	<h2 id="secI"><span class="tally">I</span>サーバーモードと Node.js 常駐ノード（画像を配り続ける端末）</h2>
+	<div class="step"><b class="num">1</b><h3><span class="tally">I1</span>サーバーモードとは</h3>
+		<p>写真の本体はサーバーには置かず、各端末のブラウザが持ちます（C 節）。だから「いつでも取り出せる」を保ついちばん確実な方法は、<b>配れる端末を 1 台でも常駐させておく</b>ことです。ImageRoom ではこれを <b>サーバーモード</b> と呼びます。ログイン時のモードを「サーバー」にすると、その端末は部屋に常に入り、新着画像を自動ダウンロードで受け取り、他の参加者に配り続けます。使えるようにするには、部屋の作成者が「⚙️ 部屋設定」でサーバーモードを許可しておきます。</p>
+	</div>
+	<div class="step"><b class="num">2</b><h3><span class="tally">I2</span>Node.js 版（画面のない常駐ノード）</h3>
+		<p>同じ役割を、ブラウザを開かずに <b>Node.js プロセス 1 本</b>でこなせます（<code>nodeClient/</code>・仕様 §114 / §115）。Pico W・PC・NAS のターミナルで起動しておけば、スマホや PC の電源を落としている時間にもサムネイルと写真本体が取り出せます。通信・転送のコードはブラウザ版と同一でワイヤーも互換なので、既存の部屋にそのまま参加できます。</p>
+		<pre class="cmd"># 部屋を新規作成（qr.svg と invite.txt が srvdata/rooms/&lt;部屋ID&gt;/ に残る）
+IR_PW='ひみつ' node nodeClient/ir_node_client.mjs --base http://&lt;LAN-IP&gt;:8080 --room "自慢の一枚" --uid SRV1 --create
+# 作成時に残った設定で常駐参加（自動 DL は既定オン。Ctrl+C で終了、再起動すると同じ内容で再参加）
+IR_PW='ひみつ' node nodeClient/ir_node_client.mjs --config srvdata/rooms/&lt;部屋ID&gt;/room.json
+# 使えるオプションの一覧
+node nodeClient/ir_node_client.mjs --help</pre>
+		<div class="warnbox"><b>📓 できること / できないこと</b><br>できる: 常駐しての自動 DL・画像の配給・参加採決への応答、部屋の新規作成と QR 招待の発行（QR SVG と招待メモ）、設定の JSON 保存、再起動後の再参加。<br>できない: 閲覧 UI・投稿・ゴミ箱操作（これらはブラウザから）。Node 版の保存はディスク上のふつうのファイルなので、その端末は物理的に守っておく必要があります。</div>
+		<p class="note">設定項目の一覧は <code>nodeClient/README.md</code>、仕組みは <code>docs/img_room_spec.md</code> §114・§115。アプリホームの「?（バックアップと レストア）」にも、この役割の説明があります。</p>
+	</div>
+
+	<footer>ImageRoom v2.78 · アプリは GitHub Pages、データは自宅 LAN。 · <a href="./setup.html">Setup</a> · <a href="./docs/img_room_spec.md">Spec</a></footer>
 </div>
 <script>
 // 各 pre.cmd に 📋（ワンクリックコピー）。https 以外では textarea フォールバック

@@ -599,3 +599,17 @@ TMWS_MAX_WS / TMWS_WS_STALE_MS / TMWS_MAX_CONN（従来どおり・§108 の接�
   `ck(...)` で失敗を記録して **節をまたいで throw しない**こと（§46/§51 の `joinOpen5x` 参照）。
 - 参加フォームが一瞬開かないレースは既知で残る（§118 のガードで節単位に分離し、
   `DBG51` / `DBG52` に状態を残す）。アプリ側の真因を追う場合はそのダンプを使う。
+
+## ユーザー向け説明の置き場所（v2.78 §119）
+
+- 紹介（LP）: `landing.html`。節番号 tallies（A〜I）で構成し、`#secI` に
+  「サーバーモードと Node.js 常駐ノード」を置く。相対リンクは実在ファイルに限る
+  （`browserTest/verify-landing.mjs` が `miss` として検査）。
+- アプリ内マニュアル: ホームの `details.ir-help`（`summary` = `lbl.help`、本文 = `txt.help`）。
+  **`txt.help` は `wwwroot/modules/locales/ja.js` と `en.js` の両方**に同じ見出し構成で入れる
+  （片方だけ足すと英語表示で情報が欠落する）。サーバーモード／Node.js 常駐ノードの説明もここにある。
+- 運用マニュアル: `README.md`（サーバー起動設定 §117 と常駐ノード §119 の節）、
+  常駐ノードの詳細は `nodeClient/README.md`。
+- 検査: `node browserTest/verify-landing.mjs` が `srv-ok`（本文に サーバーモード／常駐ノード／
+  `ir_node_client.mjs`）、`secI`、`stor-ok`、`overflowX`/`mobileOverflow` が false、`errs` 空を検査する。
+  節や語を変えたらこの検査も更新すること。

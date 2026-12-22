@@ -208,6 +208,25 @@ TMWS_MAX_MSG_SIZE=131072 node ./SampleServer.js start   # 受信 1 メッセー�
 - クライアント側は 1 フレーム 15 KB 未満を守ったままなので、`TMWS_MAX_MSG_SIZE` を 16 KiB の旧値に
   固定したデプロイでもそのまま動きます。
 
+### サーバーモードと Node.js 常駐ノード（画像を配り続ける端末）
+
+ImageRoom は写真の実体をサーバーに置かず、各端末のブラウザが持ちます。だから「いつでも取り出せる」ようにするには、**配れる端末を 1 台でも常駐させておく**のが確実です。これを **サーバーモード** と呼びます（ログイン時のモードで選びます。作成者が「⚙️ 部屋設定」でサーバーモードを許可していることが条件）。
+
+同じ役割を、ブラウザを開かずに **Node.js 1 プロセス** でこなせます（`nodeClient/`、通信・転送はブラウザ版と同一コードでワイヤー互換）。Pico W・PC・NAS に常駐させれば、スマホの電源を落としている時間にもサムネイルと本体が取り出せます。
+
+```sh
+# 部屋を新規作成（qr.svg と invite.txt が srvdata/rooms/<部屋ID>/ に残る）
+IR_PW='ひみつ' node nodeClient/ir_node_client.mjs --base http://<LAN-IP>:8080 --room "自慢の一枚" --uid SRV1 --create
+# 作成時に残った設定で常駐参加（既定で自動 DL オン。Ctrl+C で終了、再起動すると同じ内容で再参加）
+IR_PW='ひみつ' node nodeClient/ir_node_client.mjs --config srvdata/rooms/<部屋ID>/room.json
+node nodeClient/ir_node_client.mjs --help   # 全オプション
+```
+
+- できる: 自動 DL・画像の配給・参加採決への応答、部屋作成と QR 招待の発行、設定の JSON 保存、再起動後の再参加。
+- できない: 閲覧 UI・投稿・ゴミ箱操作（ブラウザから）。Node 版の保存はディスク上の通常ファイルなので物理的な保護が必要。
+- 詳細: [nodeClient/README.md](nodeClient/README.md)（運用手順）／仕様は `docs/img_room_spec.md` §5.7・§114・§115。
+  アプリのホームにある「?（バックアップとレストア）」にも同じ役割の解説があります。紹介ページは [landing.html](landing.html) の I 節。
+
 ## スタティックファイルのサービング
 
 TMiniWebServerES のコンストラクターで`wwwroot`の指定が可能です。

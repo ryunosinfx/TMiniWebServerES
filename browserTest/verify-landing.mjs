@@ -16,6 +16,8 @@ const t = await pg.evaluate(() => ({
 	h1: !!document.querySelector('.hero .logo'),
 	hrefs: [...document.querySelectorAll('a[href]')].map(a => a.getAttribute('href')),
 	txt: (document.body.innerText.includes('WebSocket') && document.body.innerText.includes('Raspberry Pi')) ? 'key-ok' : 'key-miss',
+	srv: (() => { const t = document.body.innerText; return (t.includes('サーバーモード') && t.includes('常駐ノード') && t.includes('ir_node_client.mjs')) ? 'srv-ok' : 'srv-miss'; })(),
+	secI: !!document.querySelector('#secI'),
 	stor: (() => { const t = document.body.innerText; return (t.includes('OPFS') && t.includes('IndexedDB') && t.includes('localStorage') && t.includes('ストレージを消去') && t.includes('秘密鍵')) ? 'stor-ok' : 'stor-miss'; })(),
 	overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 2,
 }));
