@@ -2538,7 +2538,8 @@ export class RoomApp {
 		const ctx = this.activeCtx();
 		const meta = await this.store.metaGet(h10).catch(() => null);
 		const nm = meta ? RoomApp.unB64(meta.n) || meta.n || '' : '';
-		const box = this.dlg(nm || t('lbl.meta.n')); // ハッシュ表示ではなくファイル名をタイトルに（追加仕様）
+		const box = this.dlg(nm || t('lbl.meta.n')); // ハッシュ表示ではなくファイル名をタイトルに（追加仕様
+		box.classList.add('ir-vbx'); // v2.81 §122: ビューアモーダルを最大高さに固定（画像ごとの伸縮を止める））
 		this._vBox = box;
 		// v2.8 §34: 送りキーの取りこぼし防止。リスナは即時登録し、全画面配線(askExit/enterFs/seq)完了までは無視する
 		const onFKey = e => {

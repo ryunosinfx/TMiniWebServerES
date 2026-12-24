@@ -630,3 +630,13 @@ TMWS_MAX_WS / TMWS_WS_STALE_MS / TMWS_MAX_CONN（従来どおり・§108 の接�
 - スクロール時の DOM 作り直しは `browserTest/tests/img-flick121.mjs` が検査する
   （`liveStable` / `noWinPassImgRelease` / `noItemNodeChurn` / `spacerChurnBounded` / `noMoreBtnChurn`）。
   窓機構を変えるときはこの検査の閾値も一緒に見直すこと。
+
+## ビューアモーダルの寸法（v2.81 §122）
+
+- ビューアのモーダルは `.ir-mbx.ir-vbx` で **固定高 `height: 92%`**（幅は従来の `max-width: min(680px,100%)`）。
+  画像の縦横比で高さを伸縮させない。画像枠 `.ir-imgwrap.fit` を `flex: 1` にして残り高さを取り、
+  `align-items: center` で画像を縦方向にも中央に置く。
+- `--fit-h` は固定高の `box.clientHeight − padding − 他行実測` から出る（全画像で同値）。
+- `.ir-mbx.ir-fs { height: 100vh }` がこの固定高を上書きする（全画面表示は従来どおり）。
+- 検査: `browserTest/tests/img-mdl122.mjs`（枠の高さ/幅/上端の一定・下端内・縦中心・縦横比・全画面）。
+  モーダル寸法を変えるときはこの検査の閾値も一緒に見直すこと。

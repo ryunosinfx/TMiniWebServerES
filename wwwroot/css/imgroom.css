@@ -538,6 +538,20 @@ body {
 .ir-trright {
 	margin-left: auto; /* ゴミ箱ボタンを右端へ */
 }
+/* v2.81 §122: ビューアモーダルは「大きい方」（最大 92% 高）に固定する。
+   高さが画像の縦横比に追従すると、開くたびに枠の上下位置と高さが跳ねる（幅は既に固定）。
+   固定高にして画像枠を flex で残り高さへ伸ばし、画像は枠の中央に置く。
+   全画面（.ir-fs）は後段の .ir-mbx.ir-fs { height: 100vh } が上書きする。 */
+.ir-mbx.ir-vbx {
+	height: 92%;
+	display: flex;
+	flex-direction: column;
+}
+.ir-vbx .ir-imgwrap.fit {
+	flex: 1 1 auto;
+	min-height: 0;
+	align-items: center;
+}
 /* ---- ビューア画像（表示幅 ⇄ ネイティブサイズ） ---- */
 .ir-imgwrap {
 	overflow: auto;
